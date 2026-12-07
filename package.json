@@ -1,0 +1,20 @@
+{
+  "name": "lenguage-app",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:api": "bun run --cwd apps/api dev",
+    "dev:web": "bun run --cwd apps/web dev",
+    "dev": "bun run scripts/dev.ts",
+    "test": "bun test packages/core/tests apps/api/tests apps/web/tests",
+    "typecheck": "bun run --cwd packages/core typecheck && bun run --cwd packages/lang-da typecheck && bun run --cwd packages/db typecheck && bun run --cwd apps/api typecheck && bun run --cwd apps/web typecheck",
+    "build": "bun run --cwd apps/web build"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5.8.2"
+  }
+}

@@ -1,0 +1,207 @@
+import { Volume2, X } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { prioritizeContrasts, type LearningEvent, type PhonologicalContrast } from '@lenguage/core';
+import { nextRecordedTrial, recordedTrials } from '../audio/minimalPairs.ts';
+import { useAudioPlayback } from '../audio/speechEngine.ts';
+import { DictationDrill } from '../components/DictationDrill.tsx';
+import { NumberListening } from '../components/NumberListening.tsx';
+import { PlaybackSpeedControl } from '../components/PlaybackSpeedControl.tsx';
+import { useLearner } from '../state/LearnerProvider.tsx';
+
+type Trial = ReturnType<typeof recordedTrials>[number];
+type Side = 'A' | 'B';
+const SAMPLE_SIZE = 10;
+const TWO_WEEKS_MS = 14 * 24 * 60 * 60 * 1_000;
+
+function accuracyWindows(contrast: PhonologicalContrast, events: LearningEvent[]) {
+  const clips = new Set(recordedTrials(contrast).map(({ pair, speaker }) => JSON.stringify([pair.id, speaker.id])));
+  const trials = events.filter((event) => event.kind === 'perception_trial')
+    .filter(({ payload }) => payload.contrastId === contrast.id && clips.has(JSON.stringify([payload.pairId, payload.speakerId])))
+    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  const baseline = trials.slice(0, SAMPLE_SIZE);
+  const followup = [];
+  if (baseline.length === SAMPLE_SIZE) {
+    const firstEligible = Date.parse(baseline[SAMPLE_SIZE - 1]!.createdAt) + TWO_WEEKS_MS;
+    const remaining = [...baseline];
+    for (const trial of trials.slice(SAMPLE_SIZE)) {
+      if (Date.parse(trial.createdAt) < firstEligible) continue;
+      const match = remaining.findIndex(({ payload }) => payload.pairId === trial.payload.pairId && payload.speakerId === trial.payload.speakerId);
+      if (match < 0) continue;
+      remaining.splice(match, 1);
+      followup.push(trial);
+      if (!remaining.length) break;
+    }
+  }
+  return { baseline: baseline.filter(({ payload }) => payload.correct).length, baselineCount: baseline.length,
+    followup: followup.filter(({ payload }) => payload.correct).length, followupCount: followup.length };
+}
+
+export function EarPage() {
+  const { pack, projection, events, appendEvent } = useLearner();
+  const audio = useAudioPlayback();
+  const [trial, setTrial] = useState<Trial | undefined>();
+  const [fixedContrast, setFixedContrast] = useState<PhonologicalContrast | undefined>();
+  const [round, setRound] = useState<PhonologicalContrast[]>([]);
+  const [position, setPosition] = useState(0);
+  const [target, setTarget] = useState<Side>('A');
+  const [heardAt, setHeardAt] = useState<number | null>(null);
+  const [chosen, setChosen] = useState<Side | null>(null);
+
+  const sorted = useMemo(() => prioritizeContrasts(pack.contrasts, projection.contrasts), [pack.contrasts, projection.contrasts]);
+  const candidates = useMemo(() => sorted.filter((contrast) => recordedTrials(contrast).length > 0), [sorted]);
+  const measurements = useMemo(() => pack.contrasts.map((contrast) => ({
+    contrast,
+    ...accuracyWindows(contrast, events),
+  })), [pack.contrasts, events]);
+
+  const listen = (current: Trial, side: Side) => {
+    setHeardAt(null);
+    audio.play([{ url: current.speaker.urls[side] }], { onEnd: () => setHeardAt(performance.now()) });
+  };
+
+  const start = (contrast: PhonologicalContrast, previous?: Trial) => {
+    const next = nextRecordedTrial(recordedTrials(contrast), previous);
+    if (!next) return;
+    const side = Math.random() < 0.5 ? 'A' : 'B';
+    setTrial(next);
+    setTarget(side);
+    setChosen(null);
+    listen(next, side);
+  };
+
+  const startAdaptiveRound = (previous?: Trial) => {
+    setFixedContrast(undefined);
+    const first = candidates[0];
+    if (!first) return;
+    const sequence = candidates.length > 1 ? [...candidates.slice(0, 2), first, ...candidates.slice(2)] : [first];
+    setRound(sequence);
+    setPosition(0);
+    start(first, previous);
+  };
+
+  const advance = () => {
+    if (fixedContrast) {
+      start(fixedContrast, trial);
+    } else if (position + 1 < round.length) {
+      setPosition(position + 1);
+      start(round[position + 1]!, trial);
+    } else {
+      startAdaptiveRound(trial);
+    }
+  };
+
+  const answer = (side: Side) => {
+    if (!trial || chosen || heardAt === null) return;
+    setChosen(side);
+    void appendEvent({
+      kind: 'perception_trial',
+      payload: {
+        contrastId: trial.contrast.id, pairId: trial.pair.id, speakerId: trial.speaker.id,
+        correct: side === target, latencyMs: Math.round(performance.now() - heardAt),
+      },
+    });
+  };
+
+  return (
+    <div className="flex flex-col gap-5">
+      <header>
+        <h1 className="font-display text-4xl font-extrabold tracking-tight">Oído</h1>
+        <a href="/audio/da/creditos.txt" target="_blank" rel="noreferrer" className="text-xs text-[var(--muted)] underline">Créditos de audio</a>
+      </header>
+      {trial && (
+        <section className="rounded-3xl border-2 border-[var(--ink)] bg-[var(--surface)] p-5 shadow-md">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <p className="text-xs font-bold text-[var(--muted)]">{trial.contrast.title}</p>
+              <h2 className="font-display text-2xl font-extrabold">¿Qué palabra oyes?</h2>
+            </div>
+            <button type="button" aria-label="Cerrar ejercicio" className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border)]" onClick={() => {
+              audio.stop();
+              setTrial(undefined);
+            }}><X className="h-4 w-4" /></button>
+          </div>
+          <div className="my-4 flex flex-wrap items-center gap-3">
+            <button type="button" aria-label="Escuchar palabra" onClick={() => listen(trial, target)}
+              className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-[var(--ink)] bg-[var(--strand-fluency)]">
+              <Volume2 className="h-5 w-5" />
+            </button>
+            <PlaybackSpeedControl />
+          </div>
+          {audio.error && <p role="status" className="mb-3 text-xs text-[var(--strand-output)]">{audio.error}</p>}
+          <div className="grid grid-cols-2 gap-3">
+            {(['A', 'B'] as const).map((side) => {
+              const word = side === 'A' ? trial.pair.wordA : trial.pair.wordB;
+              return (
+                <button key={side} type="button" disabled={chosen !== null || heardAt === null} onClick={() => answer(side)}
+                  className={`flex min-h-24 flex-col items-center justify-center rounded-2xl border-2 border-[var(--ink)] p-3 ${chosen && side === target ? 'bg-[var(--strand-study)]' : 'bg-[var(--bg)]'}`}>
+                  <span lang={pack.id} className="font-display text-2xl font-extrabold">{word.text}</span>
+                  <span className="text-xs">{word.glossEs}</span>
+                </button>
+              );
+            })}
+          </div>
+          {chosen && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-3">
+              <div role="status">
+                <p className="text-sm font-bold">{chosen === target ? 'Correcto' : `Era «${target === 'A' ? trial.pair.wordA.text : trial.pair.wordB.text}»`}</p>
+                <p className="max-w-prose text-xs text-[var(--muted)]">{trial.contrast.articulationTipEs}</p>
+              </div>
+              <button type="button" onClick={advance} className="h-10 rounded-full bg-[var(--ink)] px-5 text-xs font-bold text-white">Siguiente par</button>
+            </div>
+          )}
+        </section>
+      )}
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
+        <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-display text-xl font-extrabold">Pares mínimos</h2>
+            {candidates.length > 0 && (
+              <button type="button" onClick={() => startAdaptiveRound(trial)} className="h-10 rounded-full bg-[var(--ink)] px-4 text-xs font-bold text-white">Práctica adaptativa</button>
+            )}
+          </div>
+          <ul className="mt-2 divide-y divide-[var(--border)]">
+            {sorted.map((contrast) => {
+              const trials = recordedTrials(contrast);
+              const voices = new Set(trials.map(({ speaker }) => speaker.id)).size;
+              const stats = projection.contrasts.get(contrast.id);
+              return (
+                <li key={contrast.id}>
+                  <button type="button" disabled={!voices} onClick={() => {
+                    setFixedContrast(contrast);
+                    start(contrast, trial);
+                  }} className="flex w-full items-center justify-between gap-2 py-3 text-left disabled:opacity-60">
+                    <span>
+                      <span className="block text-sm font-bold">{contrast.title}</span>
+                      <span className="block text-xs text-[var(--muted)]">{voices ? `${voices} ${voices === 1 ? 'voz' : 'voces'}` : 'Grabación pendiente'}</span>
+                    </span>
+                    {stats && voices > 0 && (
+                      <span className="shrink-0 text-right text-xs tabular-nums">
+                        {Math.round(stats.accuracy * 100)} % · {((stats.averageLatencyMs ?? 0) / 1000).toFixed(1)} s
+                      </span>
+                    )}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          <details className="mt-2 border-t border-[var(--border)] pt-3 text-xs">
+            <summary className="cursor-pointer font-bold">Medición a 14 días</summary>
+            <p className="my-2 text-[var(--muted)]">Diez intentos por contraste. La segunda medición empieza 14 días después y usa los mismos pares y voces.</p>
+            <ul className="space-y-2">
+              {measurements.map((entry) => (
+                <li key={entry.contrast.id} className="flex flex-wrap justify-between gap-x-2 gap-y-1">
+                  <span>{entry.contrast.title}</span>
+                  <span className="tabular-nums">
+                    Inicio {entry.baselineCount ? `${entry.baseline}/${entry.baselineCount}` : '—'} · Después {entry.followupCount ? `${entry.followup}/${entry.followupCount}` : '—'}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        </section>
+        {pack.listeningLab && pack.listeningLab.dictation.length > 0 && <DictationDrill items={pack.listeningLab.dictation} />}
+        {pack.listeningLab && pack.listeningLab.numberModes.length > 0 && <NumberListening modes={pack.listeningLab.numberModes} languageId={pack.id} />}
+      </div>
+    </div>
+  );
+}

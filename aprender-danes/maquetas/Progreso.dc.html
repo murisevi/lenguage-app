@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Progreso</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&amp;family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit}
+a{color:#251A15}a:hover{color:#62554F}
+.ic{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.area{fill:#F1EEE8}
+.trend{fill:none;stroke:#8C827A;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.now{fill:none;stroke:#2C56A8;stroke-width:2.5;stroke-linecap:round}
+.dot{fill:#2C56A8;stroke:#FFFFFF;stroke-width:2}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: #FBFAF6; color: #251A15; font-family: Inter, -apple-system, system-ui, sans-serif;">
+<main style="box-sizing: border-box; padding: 56px 20px 0; display: flex; flex-direction: column;">
+
+<h1 style="margin: 0; font-family: 'Bricolage Grotesque', Inter, sans-serif; font-size: 36px; line-height: 40px; font-weight: 800; letter-spacing: -0.03em;">Progreso</h1>
+
+<section aria-labelledby="p-palabras" style="margin-top: 14px; padding: 18px; background: #FFFFFF; border: 1px solid #E0DED8; border-radius: 24px;">
+<h2 id="p-palabras" style="margin: 0; font-size: 13px; line-height: 17px; font-weight: 600; color: #62554F;">Palabras que ya conoces</h2>
+<div style="margin-top: 2px; display: flex; align-items: baseline; gap: 12px;">
+<p style="margin: 0; font-size: 52px; line-height: 56px; font-weight: 600; letter-spacing: -0.02em;">612</p>
+<p style="margin: 0; display: flex; align-items: center; gap: 4px; font-size: 14px; line-height: 18px; font-weight: 600;"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" style="color: #2C56A8; stroke-width: 2.4;"><path d="M12 19V5M6 11l6-6 6 6"/></svg>+46 esta semana</p>
+</div>
+<svg width="312" height="64" viewBox="0 0 312 64" role="img" aria-label="Palabras conocidas por semana: 210 el 22 de septiembre y 612 hoy" style="display: block; margin-top: 10px;">
+<path class="area" d="M4 58.7L41.5 52L79 44.8L116.5 38.8L154 31.7L191.5 25.5L229 18.7L266.5 12.9L304 7V64H4Z"/>
+<path class="trend" d="M4 58.7L41.5 52L79 44.8L116.5 38.8L154 31.7L191.5 25.5L229 18.7L266.5 12.9"/>
+<path class="now" d="M266.5 12.9L304 7"/>
+<circle class="dot" cx="304" cy="7" r="4"/>
+</svg>
+<div style="margin-top: 4px; display: flex; justify-content: space-between; font-size: 12px; line-height: 16px; color: #62554F;"><span>22 sep</span><span>hoy</span></div>
+</section>
+
+<div style="margin-top: 12px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;">
+<section aria-labelledby="p-ret" style="padding: 14px 16px; display: flex; flex-direction: column; background: #FFFFFF; border: 1px solid #E0DED8; border-radius: 20px;">
+<h2 id="p-ret" style="margin: 0; font-size: 13px; line-height: 17px; font-weight: 600; color: #62554F;">Retención real</h2>
+<p style="margin: 6px 0 0; font-size: 30px; line-height: 34px; font-weight: 600; letter-spacing: -0.01em;">88 %</p>
+<p style="margin: 0; font-size: 13px; line-height: 18px; color: #62554F;">objetivo 90 %</p>
+</section>
+<section aria-labelledby="p-horas" style="position: relative; padding: 14px 16px; display: flex; flex-direction: column; background: #FFFFFF; border: 1px solid #E0DED8; border-radius: 20px;">
+<h2 id="p-horas" style="margin: 0; font-size: 13px; line-height: 17px; font-weight: 600; color: #62554F;">Horas este mes</h2>
+<button type="button" aria-label="Apuntar minutos fuera de la app" style="position: absolute; top: 4px; right: 4px; width: 44px; height: 44px; padding: 0; border: none; border-radius: 22px; background: transparent; display: flex; align-items: center; justify-content: center; cursor: pointer;"><span style="width: 30px; height: 30px; border-radius: 15px; background: #2A9F9A; color: #251A15; display: flex; align-items: center; justify-content: center;"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width: 2.4;"><path d="M12 5v14M5 12h14"/></svg></span></button>
+<p style="margin: 6px 0 0; font-size: 30px; line-height: 34px; font-weight: 600; letter-spacing: -0.01em;">6,5 h</p>
+<p style="margin: 0; font-size: 13px; line-height: 18px; color: #62554F;">4,5 app · 2 fuera</p>
+</section>
+</div>
+
+<h2 style="margin: 18px 0 0; font-family: 'Bricolage Grotesque', Inter, sans-serif; font-size: 20px; line-height: 24px; font-weight: 800;">Datos y ajustes</h2>
+<ul style="list-style: none; margin: 8px 0 0; padding: 0 16px; background: #FFFFFF; border: 1px solid #E0DED8; border-radius: 20px;">
+<li><button type="button" style="width: 100%; height: 48px; padding: 0; display: flex; align-items: center; gap: 8px; border: none; background: transparent; font-size: 15px; line-height: 20px; text-align: left; cursor: pointer;"><span style="flex: 1; min-width: 0; font-weight: 600;">Copia de seguridad</span><svg class="ic" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" style="color: #C74D38; stroke-width: 2.2;"><path d="M12 3.5 2.5 20h19z"/><path d="M12 10v4.5M12 17.3v.2"/></svg><span style="font-size: 14px; font-weight: 600;">hace 8 días</span><svg class="ic" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" style="color: #62554F;"><path d="M9 5l7 7-7 7"/></svg></button></li>
+<li style="border-top: 1px solid #E0DED8;"><button type="button" style="width: 100%; height: 48px; padding: 0; display: flex; align-items: center; gap: 8px; border: none; background: transparent; font-size: 15px; line-height: 20px; text-align: left; cursor: pointer;"><span style="flex: 1; min-width: 0; font-weight: 600;">Paquete de contenido</span><span style="font-size: 14px; color: #62554F;">003</span><svg class="ic" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" style="color: #62554F;"><path d="M9 5l7 7-7 7"/></svg></button></li>
+<li style="border-top: 1px solid #E0DED8;"><button type="button" style="width: 100%; height: 48px; padding: 0; display: flex; align-items: center; gap: 8px; border: none; background: transparent; font-size: 15px; line-height: 20px; text-align: left; cursor: pointer;"><span style="flex: 1; min-width: 0; font-weight: 600;">Retención deseada</span><span style="font-size: 14px; color: #62554F;">0,90</span><svg class="ic" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" style="color: #62554F;"><path d="M9 5l7 7-7 7"/></svg></button></li>
+<li style="border-top: 1px solid #E0DED8;"><button type="button" style="width: 100%; height: 48px; padding: 0; display: flex; align-items: center; gap: 8px; border: none; background: transparent; font-size: 15px; line-height: 20px; text-align: left; cursor: pointer;"><span style="flex: 1; min-width: 0; font-weight: 600;">Palabras nuevas al día</span><span style="font-size: 14px; color: #62554F;">8</span><svg class="ic" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" style="color: #62554F;"><path d="M9 5l7 7-7 7"/></svg></button></li>
+<li style="border-top: 1px solid #E0DED8;"><button type="button" style="width: 100%; height: 48px; padding: 0; display: flex; align-items: center; gap: 8px; border: none; background: transparent; font-size: 15px; line-height: 20px; text-align: left; cursor: pointer;"><span style="flex: 1; min-width: 0; font-weight: 600;">Duración de la sesión</span><span style="font-size: 14px; color: #62554F;">20 min</span><svg class="ic" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" style="color: #62554F;"><path d="M9 5l7 7-7 7"/></svg></button></li>
+</ul>
+
+</main>
+
+<nav aria-label="Secciones" style="position: absolute; left: 0; right: 0; bottom: 0; height: 83px; box-sizing: border-box; padding: 6px 8px 34px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); background: #FFFFFF; border-top: 1px solid #E0DED8;">
+<a href="Main.dc.html" style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 44px; color: #62554F; font-size: 11px; font-weight: 500; text-decoration: none;"><span style="display: flex; align-items: center; justify-content: center; width: 56px; height: 28px;"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg></span>Hoy</a>
+<a href="Biblioteca.dc.html" style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 44px; color: #62554F; font-size: 11px; font-weight: 500; text-decoration: none;"><span style="display: flex; align-items: center; justify-content: center; width: 56px; height: 28px;"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.5C10.5 5 8 4.5 4 4.5v14c4 0 6.5.5 8 2 1.5-1.5 4-2 8-2v-14c-4 0-6.5.5-8 2z"/><path d="M12 6.5v14"/></svg></span>Biblioteca</a>
+<a href="Oido.dc.html" style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 44px; color: #62554F; font-size: 11px; font-weight: 500; text-decoration: none;"><span style="display: flex; align-items: center; justify-content: center; width: 56px; height: 28px;"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/></svg></span>Oído</a>
+<a href="Progreso.dc.html" aria-current="page" style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 44px; color: #251A15; font-size: 11px; font-weight: 700; text-decoration: none;"><span style="display: flex; align-items: center; justify-content: center; width: 56px; height: 28px; border-radius: 14px; background: #FBEEC9;"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16M7 16v-4M12 16V8M17 16V5"/></svg></span>Progreso</a>
+</nav>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

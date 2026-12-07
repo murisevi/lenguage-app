@@ -1,0 +1,14 @@
+Audio danés de Klang
+
+Diálogos A0 (ritmo normal y cuidado), vocabulario, números y componentes de horas y precios
+Voz sintética F1 de Supertonic 3 de Supertone (BigScience Open RAIL-M).
+https://huggingface.co/Supertone/supertonic-3
+
+Par hun / hund
+Grabación de Malene Thyssen, User:Malene.
+https://commons.wikimedia.org/wiki/User:Malene
+Original publicado en Wikimedia Commons.
+https://commons.wikimedia.org/wiki/File:DA-st%C3%B8d_ex_Hun_Hund.ogg
+Se ha recortado y convertido a MP3 para reproducir cada palabra por separado.
+Los dos clips se distribuyen bajo CC BY-SA 3.0.
+https://creativecommons.org/licenses/by-sa/3.0/

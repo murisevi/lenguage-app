@@ -1,0 +1,24 @@
+{
+  "v": 3,
+  "createdOnFiles": {"v": 1, "at": "2026-11-17T20:40:00Z"},
+  "title": "Aprender danés: maquetas de pantallas",
+  "launch": {"view": "canvas"},
+  "pages": [],
+  "boards": {
+    "Main.dc.html": {"x": 0, "y": 0, "w": 390, "h": 844, "title": "Hoy", "is_interactive": true},
+    "Sesion-oido.dc.html": {"x": 470, "y": 0, "w": 390, "h": 844, "title": "Sesión · par mínimo", "is_interactive": true},
+    "Sesion-comprension.dc.html": {"x": 940, "y": 0, "w": 390, "h": 844, "title": "Sesión · oír y entender", "is_interactive": true},
+    "Sesion-escribir.dc.html": {"x": 1410, "y": 0, "w": 390, "h": 844, "title": "Sesión · escribir", "is_interactive": true},
+    "Sesion-resumen.dc.html": {"x": 1880, "y": 0, "w": 390, "h": 844, "title": "Sesión · resumen", "is_interactive": true},
+    "Biblioteca.dc.html": {"x": 0, "y": 1244, "w": 390, "h": 844, "title": "Biblioteca", "is_interactive": true},
+    "Lector.dc.html": {"x": 470, "y": 1244, "w": 390, "h": 844, "title": "Lector · palabra tocada", "is_interactive": true},
+    "Oido.dc.html": {"x": 940, "y": 1244, "w": 390, "h": 844, "title": "Oído", "is_interactive": true},
+    "Progreso.dc.html": {"x": 1410, "y": 1244, "w": 390, "h": 844, "title": "Progreso", "is_interactive": true}
+  },
+  "order": ["Main.dc.html", "Sesion-oido.dc.html", "Sesion-comprension.dc.html", "Sesion-escribir.dc.html", "Sesion-resumen.dc.html", "Biblioteca.dc.html", "Lector.dc.html", "Oido.dc.html", "Progreso.dc.html"],
+  "notes": {
+    "titulo-sesion": {"x": 0, "y": -300, "text": "Estudio diario: de Hoy al resumen", "kind": "title1", "maxW": 2270},
+    "titulo-explorar": {"x": 0, "y": 944, "text": "Leer, oír y medir tu progreso", "kind": "title1", "maxW": 1800}
+  },
+  "designSystems": []
+}

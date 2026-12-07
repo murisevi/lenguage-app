@@ -1,0 +1,15 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: lenguage-postgres
+    environment:
+      POSTGRES_USER: lenguage
+      POSTGRES_PASSWORD: lenguage_dev_password
+      POSTGRES_DB: lenguage
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+volumes:
+  pgdata:

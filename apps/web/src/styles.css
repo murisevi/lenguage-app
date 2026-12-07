@@ -1,0 +1,40 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #FBFAF6;
+  --surface: #FFFFFF;
+  --ink: #251A15;
+  --muted: #62554F;
+  --border: #E0DED8;
+  --warm: #FBEEC9;
+  --strand-input: #2C56A8;
+  --strand-study: #2A9F9A;
+  --strand-output: #C74D38;
+  --strand-fluency: #F7C243;
+}
+
+@layer base {
+  html,
+  body {
+    margin: 0;
+    background-color: var(--bg);
+    color: var(--ink);
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: 'Bricolage Grotesque', 'Inter', system-ui, sans-serif;
+  }
+
+  .font-ipa {
+    font-family: 'Noto Sans', system-ui, sans-serif;
+  }
+}
+
+.pb-safe {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
