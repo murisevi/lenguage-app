@@ -4,6 +4,7 @@ import {
   type ContentItem,
   type LearnerPreferences,
   type LearningEvent,
+  type TutorExplanation,
 } from '@lenguage/core';
 
 export interface StoredEventRow {
@@ -28,6 +29,23 @@ export interface StoredImportedContentRow {
   createdAt: string;
 }
 
+/** Audio of imported content. Uploaded once (`synced`), downloaded and kept on other devices. */
+export interface StoredMediaRow {
+  id: string;
+  mimeType: string;
+  blob: Blob;
+  size: number;
+  synced: 0 | 1;
+  createdAt: string;
+}
+
+/** Tutor answers from a language model, kept so the same question works offline. */
+export interface StoredTutorAnswerRow {
+  key: string;
+  answer: TutorExplanation;
+  createdAt: string;
+}
+
 export interface MetaRow {
   key: string;
   value: unknown;
@@ -36,6 +54,8 @@ export interface MetaRow {
 class KlangLocalDb extends Dexie {
   events!: EntityTable<StoredEventRow, 'eventId'>;
   importedContents!: EntityTable<StoredImportedContentRow, 'id'>;
+  media!: EntityTable<StoredMediaRow, 'id'>;
+  tutorAnswers!: EntityTable<StoredTutorAnswerRow, 'key'>;
   meta!: EntityTable<MetaRow, 'key'>;
 
   constructor() {
@@ -44,6 +64,11 @@ class KlangLocalDb extends Dexie {
       events: 'eventId, [languageId+createdAt], synced, seqServer',
       importedContents: 'id, languageId, synced, createdAt',
       meta: 'key',
+    });
+    // Version 2 adds two tables; the existing ones keep their indexes.
+    this.version(2).stores({
+      media: 'id, synced',
+      tutorAnswers: 'key',
     });
   }
 }
@@ -63,13 +88,17 @@ export async function getOrCreateDeviceId(): Promise<string> {
   return deviceId;
 }
 
-export async function getLastSeqServer(): Promise<number> {
-  const row = await localDb.meta.get('lastSeqServer');
+/**
+ * Pull cursor per language. Older installs kept one shared cursor; it is still valid for the
+ * language that was being studied, so it seeds the per-language key on first use.
+ */
+export async function getLastSeqServer(languageId: string): Promise<number> {
+  const row = (await localDb.meta.get(`lastSeqServer:${languageId}`)) ?? (await localDb.meta.get('lastSeqServer'));
   return typeof row?.value === 'number' ? row.value : 0;
 }
 
-export async function setLastSeqServer(seq: number): Promise<void> {
-  await localDb.meta.put({ key: 'lastSeqServer', value: seq });
+export async function setLastSeqServer(languageId: string, seq: number): Promise<void> {
+  await localDb.meta.put({ key: `lastSeqServer:${languageId}`, value: seq });
 }
 
 export async function getStoredPreferences(): Promise<LearnerPreferences> {
@@ -97,6 +126,26 @@ export function rowToEvent(row: StoredEventRow): LearningEvent {
   } as LearningEvent;
 }
 
+export function eventToRow(event: LearningEvent, synced: 0 | 1): StoredEventRow {
+  return {
+    eventId: event.eventId,
+    userId: event.userId,
+    languageId: event.languageId,
+    deviceId: event.deviceId,
+    createdAt: event.createdAt,
+    seqServer: event.seqServer,
+    kind: event.kind,
+    payload: event.payload,
+    synced,
+  };
+}
+
+/** Events that are not stored yet, looked up in one query. */
+export async function filterNewEvents(events: readonly LearningEvent[]): Promise<LearningEvent[]> {
+  const existing = await localDb.events.bulkGet(events.map((event) => event.eventId));
+  return events.filter((_, index) => !existing[index]);
+}
+
 export async function exportFullBackup(): Promise<string> {
   const events = (await localDb.events.toArray()).map(rowToEvent);
   const imported = (await localDb.importedContents.toArray()).map((r) => r.content);
@@ -107,6 +156,7 @@ export async function exportFullBackup(): Promise<string> {
       exportedAt: new Date().toISOString(),
       preferences,
       events,
+      // Audio of imported content is not included: it stays on the server and on each device.
       importedContents: imported,
     },
     null,
@@ -125,24 +175,10 @@ export async function importFullBackup(jsonText: string): Promise<{ eventsAdded:
   let contentsAdded = 0;
 
   if (Array.isArray(parsed.events)) {
-    for (const ev of parsed.events) {
-      if (!ev.eventId || !ev.kind) continue;
-      const exists = await localDb.events.get(ev.eventId);
-      if (!exists) {
-        await localDb.events.put({
-          eventId: ev.eventId,
-          userId: ev.userId,
-          languageId: ev.languageId,
-          deviceId: ev.deviceId,
-          createdAt: ev.createdAt,
-          seqServer: ev.seqServer,
-          kind: ev.kind,
-          payload: ev.payload,
-          synced: 0,
-        });
-        eventsAdded += 1;
-      }
-    }
+    const valid = parsed.events.filter((ev) => ev?.eventId && ev.kind);
+    const fresh = await filterNewEvents(valid);
+    await localDb.events.bulkPut(fresh.map((ev) => eventToRow(ev, 0)));
+    eventsAdded = fresh.length;
   }
 
   if (Array.isArray(parsed.importedContents)) {

@@ -4,7 +4,6 @@ import {
   Eye,
   Mic,
   RotateCcw,
-  Send,
   Square,
   Volume2,
   X,
@@ -14,14 +13,13 @@ import type {
   AnswerCheckResult,
   KnowledgeNode,
   SrsCardState,
-  WritingFeedbackResponse,
 } from '@lenguage/core';
-import { nextRecordedTrial, recordedTrials } from '../audio/minimalPairs.ts';
+import { buildPerceptionRound } from '../audio/minimalPairs.ts';
 import { sentenceClip, stopPlayback, type AudioClip } from '../audio/playback.ts';
 import { useAudioPlayback, useVoiceRecorder } from '../audio/speechEngine.ts';
 import { PlaybackSpeedControl } from '../components/PlaybackSpeedControl.tsx';
+import { WritingPractice } from '../components/WritingPractice.tsx';
 import { useLearner } from '../state/LearnerProvider.tsx';
-import { requestWritingFeedback } from '../sync/syncEngine.ts';
 
 const STRAND_COLOR: Record<string, string> = {
   input: 'var(--strand-input)',
@@ -31,6 +29,16 @@ const STRAND_COLOR: Record<string, string> = {
 };
 
 export function SessionPage() {
+  const { historyLoaded } = useLearner();
+  // The plan is fixed when the session starts, so it must be built from the loaded history:
+  // opening /session directly (a reload, or the iPhone reopening the app) used to plan from nothing.
+  if (!historyLoaded) {
+    return <p role="status" className="py-10 text-center text-sm text-[var(--muted)]">Cargando tu historial…</p>;
+  }
+  return <SessionRunner />;
+}
+
+function SessionRunner() {
   const { mode } = useSearch({ from: '/session' });
   const {
     pack,
@@ -38,7 +46,6 @@ export function SessionPage() {
     allContents,
     sessionPlan,
     rescuePlan,
-    preferences,
     appendEvent,
     enrollNodes,
     completeContentWithImplicitExposures,
@@ -74,9 +81,7 @@ export function SessionPage() {
   const [clozeCheck, setClozeCheck] = useState<AnswerCheckResult | null>(null);
 
   // Production writing sub-state
-  const [prodText, setProdText] = useState('');
-  const [prodLoading, setProdLoading] = useState(false);
-  const [prodFeedback, setProdFeedback] = useState<WritingFeedbackResponse | null>(null);
+  const [prodSubmitted, setProdSubmitted] = useState(false);
 
   // Shadowing / fluency sub-state
   const recorder = useVoiceRecorder();
@@ -84,18 +89,12 @@ export function SessionPage() {
 
   const currentBlock = plan.blocks[blockIdx];
 
-  // Collect perception pairs for the current perception block
+  // Trials for the current perception block: enough repetitions to fill its minutes, even
+  // while the bank has a single recorded pair (the target word is drawn at random each time).
   const perceptionItems = useMemo(() => {
     if (currentBlock?.kind !== 'perception') return [];
-    return (currentBlock.contrastIds ?? []).flatMap((id) => {
-      const contrast = pack.contrasts.find((candidate) => candidate.id === id);
-      if (!contrast) return [];
-      const trials = recordedTrials(contrast);
-      const first = nextRecordedTrial(trials);
-      if (!first) return [];
-      const second = nextRecordedTrial(trials.filter((trial) => trial !== first), first);
-      return second ? [first, second] : [first];
-    });
+    const contrasts = (currentBlock.contrastIds ?? []).flatMap((id) => pack.contrasts.find((candidate) => candidate.id === id) ?? []);
+    return buildPerceptionRound(contrasts, Math.max(6, currentBlock.targetMinutes * 3));
   }, [currentBlock, pack.contrasts]);
 
   // Helper to find a real sentence containing a node (for contextual audio-first SRS!)
@@ -141,8 +140,7 @@ export function SessionPage() {
     setReplays(0);
     setTypedCloze('');
     setClozeCheck(null);
-    setProdText('');
-    setProdFeedback(null);
+    setProdSubmitted(false);
     setStepStartMs(Date.now());
 
     if (blockIdx + 1 >= plan.blocks.length) {
@@ -368,7 +366,8 @@ export function SessionPage() {
       {/* BLOCK 2: ACTIVE RECALL SRS REVIEW (Audio-first + Binary Pass/Fail OR Cloze Typing) */}
       {currentBlock.kind === 'review' &&
         (() => {
-          const cards: SrsCardState[] = currentBlock.dueCards ?? [];
+          // Cards whose node is not available on this device are left out instead of ending the block.
+          const cards: SrsCardState[] = (currentBlock.dueCards ?? []).filter((due) => nodeMap.has(due.nodeId));
           const card = cards[cardIdx];
           const node = card ? nodeMap.get(card.nodeId) : undefined;
           if (!card || !node) {
@@ -456,7 +455,7 @@ export function SessionPage() {
                       <p lang={pack.id} className="text-xl font-medium leading-relaxed">
                         {maskedSentence}
                       </p>
-                      <p className="mt-1 text-sm text-[var(--muted)]">{ctx.translationEs}</p>
+                      <p className="mt-1 text-sm text-[var(--muted)]">{ctx.translationEs || node.glossEs}</p>
                     </>
                   ) : revealed ? (
                     <>
@@ -666,65 +665,13 @@ export function SessionPage() {
             {blockContent?.reflectionPromptEs ?? 'Escribe 1–2 frases en danés sobre lo que has estudiado hoy.'}
           </h1>
 
-          <textarea
-            rows={4}
-            lang={pack.id}
-            value={prodText}
-            onChange={(e) => setProdText(e.target.value)}
+          <WritingPractice
+            large
+            contentId={blockContent?.id}
+            prompt={blockContent?.reflectionPromptEs ?? 'Producción libre'}
             placeholder="Ej. Jeg vil gerne have en kaffe, tak."
-            className="rounded-2xl border-2 border-[var(--ink)] bg-[var(--surface)] p-4 text-base font-medium"
+            onSubmitted={() => setProdSubmitted(true)}
           />
-
-          <div className="flex flex-wrap items-center gap-2">
-            {pack.specialChars.map((ch) => (
-              <button
-                key={ch}
-                type="button"
-                onClick={() => setProdText((p) => p + ch)}
-                className="font-display h-11 w-11 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-lg font-bold"
-              >
-                {ch}
-              </button>
-            ))}
-            <button
-              type="button"
-              disabled={prodLoading || !prodText.trim()}
-              onClick={async () => {
-                setProdLoading(true);
-                const fb = await requestWritingFeedback({
-                  languageId: pack.id,
-                  explanationLanguage: preferences.explanationLanguage,
-                  prompt: blockContent?.reflectionPromptEs ?? 'Producción libre',
-                  learnerResponse: prodText.trim(),
-                });
-                setProdFeedback(fb);
-                setProdLoading(false);
-                await appendEvent({
-                  kind: 'production_submission',
-                  payload: {
-                    contentId: blockContent?.id,
-                    prompt: blockContent?.reflectionPromptEs ?? 'Producción libre',
-                    responseText: prodText.trim(),
-                    durationMs: Math.max(30_000, Date.now() - stepStartMs),
-                    feedbackText: `${fb.correctedText} — ${fb.explanation}`,
-                  },
-                });
-              }}
-              className="ml-auto inline-flex h-11 items-center gap-2 rounded-full bg-[var(--strand-output)] px-5 text-sm font-bold text-white disabled:opacity-40"
-            >
-              <Send className="h-4 w-4" />
-              {prodLoading ? 'Revisando…' : 'Comprobar'}
-            </button>
-          </div>
-
-          {prodFeedback && (
-            <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 text-sm">
-              <p className="font-bold">
-                Sugerencia: <span lang={pack.id}>{prodFeedback.correctedText}</span>
-              </p>
-              <p className="mt-1 text-xs text-[var(--muted)]">{prodFeedback.explanation}</p>
-            </div>
-          )}
 
           <div className="mt-auto flex gap-2 pt-4">
             <button
@@ -732,7 +679,7 @@ export function SessionPage() {
               onClick={advanceBlock}
               className="flex h-14 w-full items-center justify-center rounded-full bg-[var(--ink)] text-base font-bold text-white"
             >
-              {prodFeedback ? 'Continuar' : 'Saltar por hoy'}
+              {prodSubmitted ? 'Continuar' : 'Saltar por hoy'}
             </button>
           </div>
         </div>

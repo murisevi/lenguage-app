@@ -1,12 +1,17 @@
 import { Check, Plus, Sparkles, Volume2, X } from 'lucide-react';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import {
+  isLearnerDefinedNodeId,
   makeCardKey,
   type KnowledgeNode,
 } from '@lenguage/core';
 import { useAudioPlayback } from '../audio/speechEngine.ts';
 import { PlaybackSpeedControl } from './PlaybackSpeedControl.tsx';
-import { useLearner } from '../state/LearnerProvider.tsx';
+import { TutorPanel, type TutorContext } from './TutorPanel.tsx';
+import { MISSING_GLOSS, useLearner } from '../state/LearnerProvider.tsx';
+
+/** Prefix of placeholder nodes for proper names and figures, which are not part of the lexicon. */
+export const NON_LEXICAL_PREFIX = 'nonlexical:';
 
 interface NodeInspectorSheetProps {
   node: KnowledgeNode | null;
@@ -16,6 +21,8 @@ interface NodeInspectorSheetProps {
   onClose: () => void;
   onSelectNode: (node: KnowledgeNode) => void;
   onAddedToSrs?: (nodeId: string) => void;
+  /** Sentence the word was tapped in; enables «¿Por qué aquí dice X?». */
+  tutor?: TutorContext;
 }
 
 export function NodeInspectorSheet({
@@ -26,13 +33,21 @@ export function NodeInspectorSheet({
   onClose,
   onSelectNode,
   onAddedToSrs,
+  tutor,
 }: NodeInspectorSheetProps) {
   const { pack, projection, nodeMap, appendEvent } = useLearner();
   const audio = useAudioPlayback();
   const stopAudio = audio.stop;
+  const [glossDraft, setGlossDraft] = useState('');
   useEffect(() => stopAudio(), [node?.id, stopAudio]);
+  useEffect(() => setGlossDraft(''), [node?.id]);
 
   if (!node) return null;
+  // The learner may have saved a meaning after the sheet opened.
+  const shown = nodeMap.get(node.id) ?? node;
+  const isNonLexical = node.id.startsWith(NON_LEXICAL_PREFIX);
+  const isLearnerWord = isLearnerDefinedNodeId(node.id);
+  const hasOwnGloss = isLearnerWord && shown.glossEs !== MISSING_GLOSS;
 
   const progress = projection.nodes.get(node.id);
   const hasCard = projection.cards.has(makeCardKey(node.id, 'listening_meaning'));
@@ -50,7 +65,15 @@ export function NodeInspectorSheet({
     ? pack.grammarNotes.find((g) => g.id === node.grammarNoteId)
     : undefined;
 
+  const saveGloss = async () => {
+    const glossEs = glossDraft.trim();
+    if (!glossEs) return;
+    await appendEvent({ kind: 'node_annotated', payload: { nodeId: node.id, display: shown.display, glossEs } });
+    setGlossDraft('');
+  };
+
   const handleAddToSrs = async () => {
+    if (isLearnerWord && glossDraft.trim()) await saveGloss();
     await appendEvent({
       kind: 'node_lookup',
       payload: { nodeId: node.id, contentId, sentenceId, addedToSrs: true },
@@ -95,7 +118,7 @@ export function NodeInspectorSheet({
         <div>
           <div className="flex items-center gap-2">
             <h3 lang={pack.id} className="font-display text-2xl font-extrabold tracking-tight">
-              {node.display}
+              {shown.display}
             </h3>
             {node.kind === 'mwe' && (
               <span className="rounded-full bg-[var(--warm)] px-2 py-0.5 text-[11px] font-bold">
@@ -103,8 +126,8 @@ export function NodeInspectorSheet({
               </span>
             )}
           </div>
-          <p className="mt-0.5 text-sm font-semibold">
-            {node.glossEs}{' '}
+          <p className={`mt-0.5 text-sm font-semibold ${isLearnerWord && !hasOwnGloss ? 'text-[var(--muted)]' : ''}`}>
+            {shown.glossEs}{' '}
             {node.partOfSpeech && (
               <span className="font-normal text-[var(--muted)]">· {node.partOfSpeech}</span>
             )}
@@ -201,8 +224,33 @@ export function NodeInspectorSheet({
         </details>
       )}
 
+      {isLearnerWord && (
+        <form
+          className="mt-3 flex flex-wrap items-end gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void saveGloss();
+          }}
+        >
+          <label className="flex min-w-0 flex-1 flex-col gap-1 font-semibold">
+            {hasOwnGloss ? 'Cambiar tu significado' : 'Tu significado (fuera del léxico A0)'}
+            <input
+              value={glossDraft}
+              onChange={(event) => setGlossDraft(event.target.value)}
+              placeholder="Ej. ama, quiere"
+              className="h-10 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-sm font-normal"
+            />
+          </label>
+          <button type="submit" disabled={!glossDraft.trim()} className="h-10 rounded-full border border-[var(--ink)] px-3 font-bold disabled:opacity-40">
+            Guardar
+          </button>
+        </form>
+      )}
+
+      {tutor && <TutorPanel key={`${tutor.sentence}|${tutor.focus}`} {...tutor} />}
+
       {/* Explicit actions: consulting NEVER auto-penalizes */}
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-3">
+      {!isNonLexical && <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-3">
         <p className="text-xs text-[var(--muted)]">
           {isKnown
             ? 'Marcada como conocida.'
@@ -236,7 +284,7 @@ export function NodeInspectorSheet({
             </button>
           )}
         </div>
-      </div>
+      </div>}
     </div>
   );
 }

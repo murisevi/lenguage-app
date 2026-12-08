@@ -37,6 +37,14 @@ El ejercicio de *stød* usa una grabación humana de «hun / hund». En Oído se
 
 El estado de las pruebas, el banco nativo y la medición de dos semanas están en [docs/ESTADO.md](docs/ESTADO.md#fase-2--laboratorio-de-oído-y-shadowing).
 
+## Escritura, tutor e importación
+
+- **Escritura.** Sesión y Lector corrigen al momento las respuestas en danés: forma corregida, explicación breve en español, nota gramatical y palabras para reforzar, que se añaden al repaso solo si lo pides. Sin conexión, la respuesta queda guardada y se corrige sola al reconectar. Progreso muestra el historial.
+- **Tutor.** En el Lector, al tocar una palabra, **¿Por qué aquí dice…?** explica esa forma dentro de su frase.
+- **Importar danés real.** Desde Biblioteca puedes pegar un texto, traer un artículo por URL o subir un audio con su transcripción. Antes de guardar verás qué porcentaje de palabras conoces. Las palabras nuevas aparecen subrayadas con puntos y puedes guardarles tu propio significado. En los audios, **Ajustar tiempos** marca el inicio de cada frase mientras escuchas.
+
+Sin clave de IA, la corrección y el tutor usan reglas locales (orden V2, en/et, presente, æ/ø/å y las notas gramaticales del paquete). Detalles y pendientes en [docs/ESTADO.md](docs/ESTADO.md#fase-3--producción-con-feedback-y-contenido-real).
+
 ### Velocidad de escucha
 
 El Lector, la ficha de vocabulario, Sesión y Oído comparten el ajuste de **0,7×, 0,8×, 0,9× o 1,0×**, guardado en cada dispositivo. En un archivo de audio el ajuste cambia al instante sin reiniciar la frase y con corrección de tono. La voz del dispositivo para textos importados aplica el ajuste al empezar cada frase o repetición. [MDN sobre velocidad y tono](https://developer.mozilla.org/en-US/docs/Web/API/HTMLMediaElement/playbackRate) · [Especificación de Web Speech](https://webaudio.github.io/web-speech-api/#dom-speechsynthesis-speak)
@@ -63,4 +71,5 @@ bun run build
 
 Copia `.env.example` a `.env`:
 - Si defines `DATABASE_URL` (Supabase, Neon o `docker compose up -d`), `apps/api` usa PostgreSQL automáticamente con Drizzle ORM.
-- Si defines `GEMINI_API_KEY`, `ANTHROPIC_API_KEY` u `OPENAI_API_KEY`, el bloque de producción activa corrección gramatical inmediata con IA.
+- Si defines `GEMINI_API_KEY`, `ANTHROPIC_API_KEY` u `OPENAI_API_KEY`, la corrección de escritura y el tutor del Lector usan IA. `GEMINI_MODEL`, `ANTHROPIC_MODEL` y `OPENAI_MODEL` cambian el modelo de cada proveedor.
+- Con PostgreSQL, crea o actualiza las tablas con `bun run --cwd packages/db db:push` (el audio importado usa la tabla `media_files`).

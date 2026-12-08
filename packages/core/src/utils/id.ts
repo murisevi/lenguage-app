@@ -35,3 +35,18 @@ export function createEventId(nowMs = Date.now()): string {
 
   return `${part1}-${part2}-${part3}-${part4}-${part5}`;
 }
+
+/** Id of the learner-side node for a word outside the pack lexicon, e.g. `da:raw:smørrebrød`. */
+export function learnerDefinedNodeId(languageId: string, surface: string): string {
+  return `${languageId.split('-')[0]!.toLowerCase()}:raw:${surface.normalize('NFC').toLowerCase()}`;
+}
+
+/** Nodes created for words outside a pack lexicon use ids such as `da:raw:smørrebrød`. */
+export function isLearnerDefinedNodeId(nodeId: string): boolean {
+  return nodeId.includes(':raw:');
+}
+
+/** The surface form stored in a learner-defined node id. */
+export function learnerDefinedSurface(nodeId: string): string {
+  return nodeId.slice(nodeId.indexOf(':raw:') + 5);
+}

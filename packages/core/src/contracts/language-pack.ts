@@ -1,12 +1,15 @@
 import type {
   ContentItem,
   ContentSentence,
+  ContentSourceType,
+  ContentToken,
   GrammarNote,
   KnowledgeNode,
   LanguageId,
   NodeEdge,
   OrthographyHint,
   PhonologicalContrast,
+  WritingIssue,
 } from '../domain/types.ts';
 
 export interface LanguageThemeTokens {
@@ -62,6 +65,39 @@ export interface NumberListeningMode {
   generate: () => NumberListeningItem;
 }
 
+export interface ImportTextOptions {
+  subtitleEs?: string;
+  sourceUrl?: string;
+  sourceType?: Extract<ContentSourceType, 'imported_article' | 'imported_podcast'>;
+  /** Stable id supplied by the caller, e.g. when the audio was stored first. */
+  id?: string;
+  now?: Date;
+}
+
+/** Deterministic, offline review used when no language model is configured or reachable. */
+export interface LocalWritingReview {
+  correctedText: string;
+  issues: WritingIssue[];
+  grammarNoteIds: string[];
+  /** Advice that is not a correction, e.g. a missing final punctuation mark. */
+  tips: string[];
+}
+
+export interface ContextExplanationInput {
+  sentence: string;
+  focus: string;
+  focusNodeId?: string;
+  translationEs?: string;
+}
+
+export interface ContextExplanation {
+  focus: string;
+  structure?: string;
+  explanation: string;
+  grammarNoteIds: string[];
+  examples: { target: string; translationEs: string }[];
+}
+
 export interface LanguagePack {
   readonly id: LanguageId;
   readonly name: string;
@@ -87,9 +123,9 @@ export interface LanguagePack {
   normalizeAnswer(input: string): string;
   checkTypedAnswer(input: string, expected: string): AnswerCheckResult;
   explainOrthography(node: KnowledgeNode): OrthographyHint[];
-  tokenizeImportedText(
-    title: string,
-    rawText: string,
-    options?: { subtitleEs?: string; sourceUrl?: string }
-  ): ContentItem;
+  /** Tokens of one sentence, tagged with pack nodes and multi-word expressions. */
+  tokenizeSentence(text: string): ContentToken[];
+  tokenizeImportedText(title: string, rawText: string, options?: ImportTextOptions): ContentItem;
+  reviewWriting?(response: string): LocalWritingReview;
+  explainInContext?(input: ContextExplanationInput): ContextExplanation;
 }

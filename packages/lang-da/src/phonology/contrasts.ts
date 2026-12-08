@@ -40,6 +40,13 @@ export const DANISH_CONTRASTS: PhonologicalContrast[] = [
         wordB: { text: 'løber', ipa: '[ˈløˀbɐ]', glossEs: 'corre (con stød)' },
         speakers: [],
       },
+      {
+        id: 'pair-men-maend',
+        contrastId: 'da-contrast-stod',
+        wordA: { text: 'men', ipa: '[mɛn]', glossEs: 'pero', nodeId: 'da:men' },
+        wordB: { text: 'mænd', ipa: '[mɛnˀ]', glossEs: 'hombres (con stød)' },
+        speakers: [],
+      },
     ],
   },
   {
@@ -67,10 +74,11 @@ export const DANISH_CONTRASTS: PhonologicalContrast[] = [
         speakers: [],
       },
       {
-        id: 'pair-ved-hvid',
+        // «ved / hvid» was listed here, but both words end in blødt d: the contrast is the vowel.
+        id: 'pair-glad-glat',
         contrastId: 'da-contrast-blodt-d',
-        wordA: { text: 'ved', ipa: '[ˈveð̠˕ˠˀ]', glossEs: 'sabe / junto a' },
-        wordB: { text: 'hvid', ipa: '[ˈvið̠˕ˠˀ]', glossEs: 'blanco' },
+        wordA: { text: 'glad', ipa: '[ˈɡlæð̠˕ˠ]', glossEs: 'contento' },
+        wordB: { text: 'glat', ipa: '[ˈɡlæt]', glossEs: 'resbaladizo / liso' },
         speakers: [],
       },
     ],
@@ -126,10 +134,11 @@ export const DANISH_CONTRASTS: PhonologicalContrast[] = [
         speakers: [],
       },
       {
-        id: 'pair-men-maend',
+        // «men / mænd» share the vowel [ɛ] and differ only in stød, so that pair now sits under stød.
+        id: 'pair-le-lae',
         contrastId: 'da-contrast-e-ae',
-        wordA: { text: 'men', ipa: '[mɛn]', glossEs: 'pero', nodeId: 'da:men' },
-        wordB: { text: 'mænd', ipa: '[mɛnˀ]', glossEs: 'hombres (con stød)' },
+        wordA: { text: 'le', ipa: '[ˈleːˀ]', glossEs: 'reír' },
+        wordB: { text: 'læ', ipa: '[ˈlɛːˀ]', glossEs: 'abrigo del viento' },
         speakers: [],
       },
     ],
@@ -156,9 +165,7 @@ export const DANISH_CONTRASTS: PhonologicalContrast[] = [
         contrastId: 'da-contrast-o-oe',
         wordA: { text: 'so', ipa: '[ˈsoˀ]', glossEs: 'cerda' },
         wordB: { text: 'sø', ipa: '[ˈsøˀ]', glossEs: 'lago' },
-        speakers: [
-          { speakerId: 'web-da-1', speakerName: 'Voz sistema (da-DK)', isNative: false },
-        ],
+        speakers: [],
       },
     ],
   },

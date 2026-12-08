@@ -1,82 +1,23 @@
 import type {
   AnswerCheckResult,
   ContentItem,
-  ContentSentence,
-  ContentToken,
+  ImportTextOptions,
   KnowledgeNode,
   LanguagePack,
   OrthographyHint,
 } from '@lenguage/core';
 import { DANISH_GRAMMAR_NOTES } from './grammar/notes.ts';
+import { explainDanishInContext } from './grammar/tutor.ts';
+import { buildDanishImportedContent } from './import/text.ts';
+import { tokenizeDanishSentence } from './lexicon.ts';
+import { reviewDanishWriting } from './production/review.ts';
 import { DANISH_CONTRASTS } from './phonology/contrasts.ts';
 import { buildDanishDictation } from './phonology/dictation.ts';
 import { DANISH_NUMBER_MODES } from './numbers/listening.ts';
 import { DANISH_A0_EDGES, DANISH_A0_NODES, RAW_DANISH_A0_DIALOGUES } from './seed/a0-pack.ts';
 import { danishA0AudioUrl, danishNodeAudio } from './seed/audio.ts';
 
-// Build deterministic surface-form lookup and MWE phrase matcher from nodes
-const surfaceToNodeId = new Map<string, string>();
-const mweIndex: { phraseTokens: string[]; nodeId: string }[] = [];
-
-for (const node of DANISH_A0_NODES) {
-  if (node.kind === 'mwe') {
-    for (const phrase of node.surfaceForms ?? [node.display]) {
-      const words = phrase
-        .toLowerCase()
-        .replace(/[.,!?¿¡…–—]/g, '')
-        .trim()
-        .split(/\s+/)
-        .filter(Boolean);
-      if (words.length >= 2) {
-        mweIndex.push({ phraseTokens: words, nodeId: node.id });
-      }
-    }
-  } else {
-    for (const form of node.surfaceForms ?? []) {
-      surfaceToNodeId.set(form.toLowerCase(), node.id);
-    }
-  }
-}
-
-export function tokenizeDanishSentence(text: string): ContentToken[] {
-  // Split into Danish word spans (including æøåÆØÅ) and punctuation chunks
-  const parts = text.match(/[\p{L}\p{N}]+|[^\s\p{L}\p{N}]+/gu) ?? [];
-  const tokens: ContentToken[] = parts.map((surface) => {
-    const isPunct = !/[\p{L}\p{N}]/u.test(surface);
-    if (isPunct) {
-      return { surface, isPunctuation: true };
-    }
-    const lower = surface.toLowerCase();
-    const nodeId = surfaceToNodeId.get(lower);
-    return { surface, nodeId };
-  });
-
-  // Tag Multi-Word Expressions (MWE chunks) across contiguous word tokens
-  const wordIndices = tokens
-    .map((t, idx) => ({ t, idx }))
-    .filter(({ t }) => !t.isPunctuation);
-
-  for (const mwe of mweIndex) {
-    const len = mwe.phraseTokens.length;
-    for (let i = 0; i <= wordIndices.length - len; i++) {
-      let match = true;
-      for (let j = 0; j < len; j++) {
-        if (wordIndices[i + j]!.t.surface.toLowerCase() !== mwe.phraseTokens[j]) {
-          match = false;
-          break;
-        }
-      }
-      if (match) {
-        for (let j = 0; j < len; j++) {
-          const tok = tokens[wordIndices[i + j]!.idx]!;
-          tok.mweIds = [...(tok.mweIds ?? []), mwe.nodeId];
-        }
-      }
-    }
-  }
-
-  return tokens;
-}
+export { tokenizeDanishSentence };
 
 function buildSeedContents(): ContentItem[] {
   return RAW_DANISH_A0_DIALOGUES.map((raw) => ({
@@ -245,38 +186,19 @@ export const danishPack: LanguagePack = {
     return node.orthographyHints ?? [];
   },
 
-  tokenizeImportedText(
-    title: string,
-    rawText: string,
-    options?: { subtitleEs?: string; sourceUrl?: string }
-  ): ContentItem {
-    const id = `da-import-${Date.now().toString(36)}`;
-    const rawSentences = rawText
-      .replace(/\r\n/g, '\n')
-      .split(/(?<=[.!?])\s+|\n+/)
-      .map((s) => s.trim())
-      .filter((s) => s.length > 0);
+  tokenizeSentence(text: string) {
+    return tokenizeDanishSentence(text);
+  },
 
-    const sentences: ContentSentence[] = rawSentences.map((text, idx) => ({
-      id: `${id}-s${idx + 1}`,
-      idx,
-      text,
-      translationEs: 'Texto importado (toca palabras o frases para consultar)',
-      tokens: tokenizeDanishSentence(text),
-    }));
+  tokenizeImportedText(title: string, rawText: string, options?: ImportTextOptions): ContentItem {
+    return buildDanishImportedContent(title, rawText, options);
+  },
 
-    const wordCount = rawText.split(/\s+/).filter(Boolean).length;
-    return {
-      id,
-      languageId: 'da-DK',
-      sourceType: 'imported_article',
-      title: title.trim() || 'Texto danés importado',
-      subtitleEs: options?.subtitleEs?.trim() || 'Artículo importado',
-      levelBand: 'A2',
-      estimatedMinutes: Math.max(2, Math.round(wordCount / 90)),
-      sentences,
-      sourceUrl: options?.sourceUrl,
-      createdAt: new Date().toISOString(),
-    };
+  reviewWriting(response: string) {
+    return reviewDanishWriting(response);
+  },
+
+  explainInContext(input) {
+    return explainDanishInContext(input);
   },
 };

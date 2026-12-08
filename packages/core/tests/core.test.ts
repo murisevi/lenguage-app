@@ -313,6 +313,7 @@ describe('packages/core · Adaptive Four Strands & Coverage', () => {
       normalizeAnswer: (s) => s.trim().toLowerCase(),
       checkTypedAnswer: () => ({ isExact: true, isAccepted: true, usedFallbackDigraph: false, distance: 0 }),
       explainOrthography: () => [],
+      tokenizeSentence: () => [],
       tokenizeImportedText: () => ({} as ContentItem),
     } satisfies LanguagePack;
 

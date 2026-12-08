@@ -68,6 +68,8 @@ export interface ContentToken {
   nodeId?: NodeId;
   mweIds?: NodeId[];
   isPunctuation?: boolean;
+  /** Proper names and figures are shown and clickable but excluded from lexical coverage. */
+  isNonLexical?: boolean;
   startMs?: number;
   endMs?: number;
 }
@@ -79,8 +81,14 @@ export interface ContentSentence {
   translationEs: string;
   audioUrl?: string;
   slowAudioUrl?: string;
+  /** Sentence boundaries inside the content-level recording (imported audio). */
+  startMs?: number;
+  endMs?: number;
   tokens: ContentToken[];
 }
+
+/** How the sentence boundaries of an imported recording were obtained. */
+export type SentenceTimingSource = 'estimated' | 'tapped' | 'aligned';
 
 export type ContentSourceType =
   | 'seed_dialogue'
@@ -102,6 +110,13 @@ export interface ContentItem {
   reflectionPromptEs?: string;
   sourceUrl?: string;
   createdAt?: string;
+  /** Last edit of an imported item; the newest copy wins when devices sync. */
+  updatedAt?: string;
+  /** One recording for the whole item (imported podcast), stored as synced media. */
+  audioMediaId?: string;
+  audioMimeType?: string;
+  durationMs?: number;
+  timingSource?: SentenceTimingSource;
 }
 
 export interface MinimalPairWord {
@@ -151,12 +166,14 @@ export interface BaseLearningEvent {
   seqServer?: number;
 }
 
+export type CardEnrollmentSource = 'seed' | 'lookup' | 'auto_unlock' | 'import' | 'feedback';
+
 export interface CardEnrolledEvent extends BaseLearningEvent {
   kind: 'card_enrolled';
   payload: {
     nodeId: NodeId;
     skill: SrsSkill;
-    source: 'seed' | 'lookup' | 'auto_unlock' | 'import';
+    source: CardEnrollmentSource;
   };
 }
 
@@ -235,7 +252,58 @@ export interface ProductionSubmissionEvent extends BaseLearningEvent {
     prompt: string;
     responseText: string;
     durationMs: number;
+    /** Plain-text feedback stored by clients before structured feedback existed. */
     feedbackText?: string;
+  };
+}
+
+export type WritingIssueKind =
+  | 'word_order'
+  | 'gender'
+  | 'inflection'
+  | 'spelling'
+  | 'vocabulary'
+  | 'naturalness'
+  | 'other';
+
+export interface WritingIssue {
+  kind: WritingIssueKind;
+  original: string;
+  correction: string;
+  noteEs: string;
+}
+
+export type FeedbackProvider = 'gemini' | 'anthropic' | 'openai' | 'local_heuristic';
+
+export interface WritingFeedback {
+  correctedText: string;
+  naturalAlternative?: string;
+  /** Short explanation in the learner's explanation language. */
+  explanation: string;
+  isCorrect: boolean;
+  issues: WritingIssue[];
+  /** Pack nodes involved in the corrections, offered for explicit reinforcement. */
+  reinforceNodeIds: NodeId[];
+  grammarNoteIds: string[];
+  provider: FeedbackProvider;
+}
+
+/** Feedback arrives as its own event so a submission written offline can be corrected later. */
+export interface ProductionFeedbackEvent extends BaseLearningEvent {
+  kind: 'production_feedback';
+  payload: {
+    submissionId: EventId;
+    feedback: WritingFeedback;
+  };
+}
+
+/** Learner-provided meaning for a word outside the pack lexicon (imported texts). */
+export interface NodeAnnotatedEvent extends BaseLearningEvent {
+  kind: 'node_annotated';
+  payload: {
+    nodeId: NodeId;
+    display: string;
+    glossEs: string;
   };
 }
 
@@ -258,6 +326,8 @@ export type LearningEvent =
   | DictationAttemptEvent
   | ContentCompletedEvent
   | ProductionSubmissionEvent
+  | ProductionFeedbackEvent
+  | NodeAnnotatedEvent
   | ExternalInputEvent;
 
 // ============================================================================
@@ -345,12 +415,22 @@ export interface LearnerProjection {
   learningCount: number;
   stage: LearnerStage;
   newEnrolledToday: number;
-  productionSubmissions: {
-    eventId: EventId;
-    createdAt: string;
-    contentId?: ContentId;
-    prompt: string;
-    responseText: string;
-    feedbackText?: string;
-  }[];
+  /** Newest first. */
+  productionSubmissions: ProductionSubmissionView[];
+  /** Learner glosses for words outside the pack lexicon, latest annotation wins. */
+  customNodes: Map<NodeId, { display: string; glossEs: string }>;
+}
+
+export interface ProductionSubmissionView {
+  eventId: EventId;
+  createdAt: string;
+  deviceId: DeviceId;
+  contentId?: ContentId;
+  prompt: string;
+  responseText: string;
+  durationMs: number;
+  feedbackText?: string;
+  feedback?: WritingFeedback;
+  /** `pending` means it still needs a correction (written offline or the request failed). */
+  status: 'pending' | 'ready';
 }

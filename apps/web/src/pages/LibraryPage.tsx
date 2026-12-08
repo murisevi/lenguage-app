@@ -1,7 +1,8 @@
 import { Link, useNavigate } from '@tanstack/react-router';
-import { CheckCircle2, FilePlus2, Sparkles, X } from 'lucide-react';
+import { CheckCircle2, FilePlus2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { computeContentCoverage } from '@lenguage/core';
+import { ImportDialog } from '../components/ImportDialog.tsx';
 import { useLearner } from '../state/LearnerProvider.tsx';
 
 type FilterTab = 'all' | 'level' | 'done';
@@ -14,14 +15,11 @@ const BAND_BADGE = {
 } as const;
 
 export function LibraryPage() {
-  const { pack, allContents, projection, importText } = useLearner();
+  const { pack, allContents, projection } = useLearner();
   const navigate = useNavigate();
 
   const [filter, setFilter] = useState<FilterTab>('all');
   const [importOpen, setImportOpen] = useState(false);
-  const [importTitle, setImportTitle] = useState('');
-  const [importSubtitle, setImportSubtitle] = useState('DR Ligetil · artículo real');
-  const [importBody, setImportBody] = useState('');
 
   const itemsWithCoverage = useMemo(
     () =>
@@ -45,20 +43,6 @@ export function LibraryPage() {
     return itemsWithCoverage;
   }, [itemsWithCoverage, filter]);
 
-  const handleImportSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!importBody.trim()) return;
-    const created = await importText(
-      importTitle.trim() || 'Artículo importado',
-      importBody.trim(),
-      importSubtitle.trim()
-    );
-    setImportOpen(false);
-    setImportTitle('');
-    setImportBody('');
-    await navigate({ to: '/reader/$contentId', params: { contentId: created.id } });
-  };
-
   return (
     <div className="flex flex-col gap-5">
       <header className="flex flex-wrap items-end justify-between gap-3">
@@ -75,7 +59,7 @@ export function LibraryPage() {
           className="inline-flex h-11 items-center gap-2 rounded-full bg-[var(--ink)] px-4 text-sm font-bold text-white transition hover:opacity-90"
         >
           <FilePlus2 className="h-4 w-4" />
-          Importar texto danés
+          Importar danés real
         </button>
       </header>
 
@@ -139,6 +123,7 @@ export function LibraryPage() {
                   <p className="truncate text-xs text-[var(--muted)]">
                     {item.subtitleEs} · ~{item.estimatedMinutes} min · {item.levelBand}
                     {item.sourceType === 'imported_article' ? ' · Importado' : ''}
+                    {item.sourceType === 'imported_podcast' ? ' · Audio importado' : ''}
                   </p>
                 </div>
 
@@ -168,84 +153,14 @@ export function LibraryPage() {
         </div>
       )}
 
-      {/* Import authentic text modal */}
       {importOpen && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-4 sm:items-center">
-          <form
-            onSubmit={(e) => void handleImportSubmit(e)}
-            className="w-full max-w-lg rounded-3xl border-2 border-[var(--ink)] bg-[var(--surface)] p-5 shadow-xl"
-          >
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Sparkles className="h-5 w-5 text-[var(--strand-study)]" />
-                <h3 className="font-display text-xl font-extrabold">Importar texto danés real</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setImportOpen(false)}
-                className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border)]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <p className="mt-1 text-xs text-[var(--muted)]">
-              Pega un artículo de <strong>DR Ligetil</strong>, una transcripción de{' '}
-              <strong>Dansk i ørerne</strong> o cualquier texto en danés. Se tokeniza al instante, calcula tu cobertura y se sincroniza entre iPhone y PC.
-            </p>
-
-            <div className="mt-4 flex flex-col gap-3">
-              <label className="flex flex-col gap-1 text-xs font-bold">
-                Título
-                <input
-                  type="text"
-                  required
-                  placeholder="Ej. Nyheder fra DR Ligetil"
-                  value={importTitle}
-                  onChange={(e) => setImportTitle(e.target.value)}
-                  className="h-11 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-sm"
-                />
-              </label>
-
-              <label className="flex flex-col gap-1 text-xs font-bold">
-                Fuente / subtítulo
-                <input
-                  type="text"
-                  value={importSubtitle}
-                  onChange={(e) => setImportSubtitle(e.target.value)}
-                  className="h-11 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-sm"
-                />
-              </label>
-
-              <label className="flex flex-col gap-1 text-xs font-bold">
-                Texto en danés
-                <textarea
-                  required
-                  rows={6}
-                  placeholder="Pega aquí las frases en danés..."
-                  value={importBody}
-                  onChange={(e) => setImportBody(e.target.value)}
-                  className="rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3 text-sm leading-relaxed"
-                />
-              </label>
-            </div>
-
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setImportOpen(false)}
-                className="h-11 rounded-full border border-[var(--border)] px-4 text-sm font-semibold"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                className="h-11 rounded-full bg-[var(--ink)] px-5 text-sm font-bold text-white"
-              >
-                Tokenizar y abrir
-              </button>
-            </div>
-          </form>
-        </div>
+        <ImportDialog
+          onClose={() => setImportOpen(false)}
+          onImported={(contentId) => {
+            setImportOpen(false);
+            void navigate({ to: '/reader/$contentId', params: { contentId } });
+          }}
+        />
       )}
     </div>
   );

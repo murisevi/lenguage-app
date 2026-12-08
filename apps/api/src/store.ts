@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { ContentItem, LearningEvent } from '@lenguage/core';
+import { MAX_PULL_EVENTS, type ContentItem, type LearningEvent } from '@lenguage/core';
 import {
   and,
   asc,
@@ -11,8 +11,22 @@ import {
   importedContents,
   learningEvents,
   max,
+  mediaFiles,
+  sql,
   type PostgresDb,
 } from '@lenguage/db';
+
+export interface PullResult {
+  events: LearningEvent[];
+  /** Cursor for the next request (see `SyncPullResponseSchema`). */
+  latestSeq: number;
+  hasMore: boolean;
+}
+
+export interface StoredMedia {
+  mimeType: string;
+  bytes: Uint8Array;
+}
 
 export interface SyncStore {
   readonly backend: 'sqlite' | 'postgres';
@@ -20,14 +34,23 @@ export interface SyncStore {
     userId: string,
     events: LearningEvent[]
   ): Promise<{ accepted: number; duplicates: number; latestSeq: number }>;
-  pullEvents(
-    userId: string,
-    languageId: string | undefined,
-    afterSeq: number
-  ): Promise<{ events: LearningEvent[]; latestSeq: number }>;
+  pullEvents(userId: string, languageId: string | undefined, afterSeq: number, limit?: number): Promise<PullResult>;
   listImportedContents(userId: string, languageId: string): Promise<ContentItem[]>;
+  /** Keeps the copy with the newest `updatedAt`; another user's item with the same id is never replaced. */
   saveImportedContent(userId: string, content: ContentItem): Promise<void>;
+  saveMedia(userId: string, id: string, media: StoredMedia): Promise<void>;
+  getMedia(userId: string, id: string): Promise<StoredMedia | undefined>;
 }
+
+function pageResult(events: LearningEvent[], limit: number, afterSeq: number, newestInScope: number): PullResult {
+  const hasMore = events.length > limit;
+  const page = hasMore ? events.slice(0, limit) : events;
+  // A truncated page must not move the cursor past events the client has not received yet.
+  const latestSeq = hasMore ? page[page.length - 1]!.seqServer! : Math.max(afterSeq, newestInScope);
+  return { events: page, latestSeq, hasMore };
+}
+
+const clampLimit = (limit: number) => Math.max(1, Math.min(MAX_PULL_EVENTS, Math.floor(limit)));
 
 /**
  * Zero-config persistent SQLite store (via bun:sqlite) for instant local dev & unit tests.
@@ -63,6 +86,16 @@ export class SqliteSyncStore implements SyncStore {
         title TEXT NOT NULL,
         content_json TEXT NOT NULL,
         created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS media_files (
+        user_id TEXT NOT NULL,
+        id TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        bytes BLOB NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, id)
       );
     `);
   }
@@ -102,7 +135,7 @@ export class SqliteSyncStore implements SyncStore {
     return { accepted, duplicates, latestSeq: row.latest };
   }
 
-  async pullEvents(userId: string, languageId: string | undefined, afterSeq: number) {
+  async pullEvents(userId: string, languageId: string | undefined, afterSeq: number, limit = MAX_PULL_EVENTS) {
     type RawRow = {
       seq_server: number;
       event_id: string;
@@ -113,24 +146,13 @@ export class SqliteSyncStore implements SyncStore {
       payload_json: string;
       created_at: string;
     };
+    const pageSize = clampLimit(limit);
+    const scope = languageId ? 'user_id = ? AND language_id = ?' : 'user_id = ?';
+    const scopeArgs = languageId ? [userId, languageId] : [userId];
 
-    const rows = (
-      languageId
-        ? this.db
-            .prepare(
-              `SELECT * FROM learning_events
-               WHERE user_id = ? AND language_id = ? AND seq_server > ?
-               ORDER BY seq_server ASC LIMIT 1000`
-            )
-            .all(userId, languageId, afterSeq)
-        : this.db
-            .prepare(
-              `SELECT * FROM learning_events
-               WHERE user_id = ? AND seq_server > ?
-               ORDER BY seq_server ASC LIMIT 1000`
-            )
-            .all(userId, afterSeq)
-    ) as RawRow[];
+    const rows = this.db
+      .prepare(`SELECT * FROM learning_events WHERE ${scope} AND seq_server > ? ORDER BY seq_server ASC LIMIT ?`)
+      .all(...scopeArgs, afterSeq, pageSize + 1) as RawRow[];
 
     const events: LearningEvent[] = rows.map(
       (r) =>
@@ -146,11 +168,11 @@ export class SqliteSyncStore implements SyncStore {
         }) as LearningEvent
     );
 
-    const latestRow = this.db
-      .prepare('SELECT COALESCE(MAX(seq_server), 0) AS latest FROM learning_events WHERE user_id = ?')
-      .get(userId) as { latest: number };
+    const newest = this.db
+      .prepare(`SELECT COALESCE(MAX(seq_server), 0) AS latest FROM learning_events WHERE ${scope}`)
+      .get(...scopeArgs) as { latest: number };
 
-    return { events, latestSeq: latestRow.latest };
+    return pageResult(events, pageSize, afterSeq, newest.latest);
   }
 
   async listImportedContents(userId: string, languageId: string): Promise<ContentItem[]> {
@@ -168,9 +190,12 @@ export class SqliteSyncStore implements SyncStore {
   async saveImportedContent(userId: string, content: ContentItem): Promise<void> {
     this.db
       .prepare(
-        `INSERT OR REPLACE INTO imported_contents
-          (id, user_id, language_id, title, content_json, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)`
+        `INSERT INTO imported_contents (id, user_id, language_id, title, content_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET title = excluded.title, content_json = excluded.content_json
+         WHERE imported_contents.user_id = excluded.user_id
+           AND COALESCE(json_extract(excluded.content_json, '$.updatedAt'), '')
+               >= COALESCE(json_extract(imported_contents.content_json, '$.updatedAt'), '')`
       )
       .run(
         content.id,
@@ -180,6 +205,22 @@ export class SqliteSyncStore implements SyncStore {
         JSON.stringify(content),
         content.createdAt ?? new Date().toISOString()
       );
+  }
+
+  async saveMedia(userId: string, id: string, media: StoredMedia): Promise<void> {
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO media_files (user_id, id, mime_type, size, bytes, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .run(userId, id, media.mimeType, media.bytes.byteLength, media.bytes, new Date().toISOString());
+  }
+
+  async getMedia(userId: string, id: string): Promise<StoredMedia | undefined> {
+    const row = this.db
+      .prepare('SELECT mime_type, bytes FROM media_files WHERE user_id = ? AND id = ?')
+      .get(userId, id) as { mime_type: string; bytes: Uint8Array } | null;
+    return row ? { mimeType: row.mime_type, bytes: new Uint8Array(row.bytes) } : undefined;
   }
 }
 
@@ -227,21 +268,18 @@ export class PostgresSyncStore implements SyncStore {
     return { accepted, duplicates, latestSeq: latest?.latestSeq ?? 0 };
   }
 
-  async pullEvents(userId: string, languageId: string | undefined, afterSeq: number) {
-    const condition = languageId
-      ? and(
-          eq(learningEvents.userId, userId),
-          eq(learningEvents.languageId, languageId),
-          gt(learningEvents.seqServer, afterSeq)
-        )
-      : and(eq(learningEvents.userId, userId), gt(learningEvents.seqServer, afterSeq));
+  async pullEvents(userId: string, languageId: string | undefined, afterSeq: number, limit = MAX_PULL_EVENTS) {
+    const pageSize = clampLimit(limit);
+    const scope = languageId
+      ? and(eq(learningEvents.userId, userId), eq(learningEvents.languageId, languageId))
+      : eq(learningEvents.userId, userId);
 
     const rows = await this.db
       .select()
       .from(learningEvents)
-      .where(condition)
+      .where(and(scope, gt(learningEvents.seqServer, afterSeq)))
       .orderBy(asc(learningEvents.seqServer))
-      .limit(1000);
+      .limit(pageSize + 1);
 
     const events: LearningEvent[] = rows.map(
       (r) =>
@@ -257,12 +295,12 @@ export class PostgresSyncStore implements SyncStore {
         }) as LearningEvent
     );
 
-    const [latest] = await this.db
+    const [newest] = await this.db
       .select({ latestSeq: max(learningEvents.seqServer) })
       .from(learningEvents)
-      .where(eq(learningEvents.userId, userId));
+      .where(scope);
 
-    return { events, latestSeq: latest?.latestSeq ?? 0 };
+    return pageResult(events, pageSize, afterSeq, newest?.latestSeq ?? 0);
   }
 
   async listImportedContents(userId: string, languageId: string): Promise<ContentItem[]> {
@@ -289,7 +327,27 @@ export class PostgresSyncStore implements SyncStore {
       .onConflictDoUpdate({
         target: importedContents.id,
         set: { title: content.title, contentJson: content },
+        setWhere: sql`${importedContents.userId} = ${userId}
+          and coalesce(${content.updatedAt ?? ''}, '') >= coalesce(${importedContents.contentJson}->>'updatedAt', '')`,
       });
+  }
+
+  async saveMedia(userId: string, id: string, media: StoredMedia): Promise<void> {
+    await this.db
+      .insert(mediaFiles)
+      .values({ userId, id, mimeType: media.mimeType, size: media.bytes.byteLength, bytes: media.bytes })
+      .onConflictDoUpdate({
+        target: [mediaFiles.userId, mediaFiles.id],
+        set: { mimeType: media.mimeType, size: media.bytes.byteLength, bytes: media.bytes },
+      });
+  }
+
+  async getMedia(userId: string, id: string): Promise<StoredMedia | undefined> {
+    const [row] = await this.db
+      .select({ mimeType: mediaFiles.mimeType, bytes: mediaFiles.bytes })
+      .from(mediaFiles)
+      .where(and(eq(mediaFiles.userId, userId), eq(mediaFiles.id, id)));
+    return row ? { mimeType: row.mimeType, bytes: row.bytes } : undefined;
   }
 }
 

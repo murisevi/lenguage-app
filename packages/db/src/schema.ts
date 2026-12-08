@@ -1,6 +1,8 @@
 import {
   bigserial,
+  customType,
   index,
+  integer,
   jsonb,
   pgTable,
   primaryKey,
@@ -69,4 +71,26 @@ export const userPreferences = pgTable(
   (table) => [
     primaryKey({ columns: [table.userId, table.languageId] }),
   ]
+);
+
+const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({
+  dataType: () => 'bytea',
+  fromDriver: (value) => new Uint8Array(value),
+});
+
+/**
+ * Audio uploaded with imported content (podcast episodes with their transcript). Kept in the
+ * database so both backends need no extra storage service; clients cache the bytes offline.
+ */
+export const mediaFiles = pgTable(
+  'media_files',
+  {
+    userId: text('user_id').notNull(),
+    id: text('id').notNull(),
+    mimeType: text('mime_type').notNull(),
+    size: integer('size').notNull(),
+    bytes: bytea('bytes').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.id] })]
 );

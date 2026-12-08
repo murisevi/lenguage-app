@@ -1,14 +1,15 @@
 import { afterAll, afterEach, expect, test } from 'bun:test';
 import { danishPack, toDanishNumber } from '../../../packages/lang-da/src/index.ts';
 import { danishPriceItem, danishTimeItem } from '../../../packages/lang-da/src/numbers/listening.ts';
-import { nextRecordedTrial, recordedSpeakers, recordedTrials } from '../src/audio/minimalPairs.ts';
-import { playClips, sentenceClip, stopPlayback, type PlaybackResult } from '../src/audio/playback.ts';
+import { buildPerceptionRound, nextRecordedTrial, recordedSpeakers, recordedTrials } from '../src/audio/minimalPairs.ts';
+import { contentSentenceClip, playClips, sentenceClip, stopPlayback, type PlaybackResult } from '../src/audio/playback.ts';
 
 class TestAudio extends EventTarget {
   static instance: TestAudio;
   static nextPlay = Promise.resolve();
   src = '';
   currentTime = 0;
+  readyState = 0;
   playbackRate = 1;
   defaultPlaybackRate = 1;
   preservesPitch = false;
@@ -197,4 +198,51 @@ test('every bundled dialogue, vocabulary item, number drill and playable pair ha
     expect(path).toBeDefined();
     expect(await Bun.file(new URL(`../public${path}`, import.meta.url)).exists()).toBe(true);
   }
+});
+
+test('sentences of an imported recording play as segments of one file', async () => {
+  const starts: number[] = [];
+  const results: PlaybackResult[] = [];
+  playClips([
+    { url: 'blob:episode', startMs: 2000, endMs: 3500 },
+    { url: 'blob:episode', startMs: 3500, endMs: 5000 },
+  ], { onStart: (index) => starts.push(index), onFinish: (result) => results.push(result) });
+  const audio = TestAudio.instance;
+  expect(audio.src).toBe('blob:episode');
+  audio.readyState = 1;
+  audio.dispatchEvent(new Event('loadedmetadata'));
+  expect(audio.currentTime).toBe(2);
+  await Promise.resolve();
+  expect(starts).toEqual([0]);
+
+  audio.currentTime = 3.2;
+  audio.dispatchEvent(new Event('timeupdate'));
+  expect(starts).toEqual([0]);
+  audio.currentTime = 3.51;
+  audio.dispatchEvent(new Event('timeupdate'));
+  // The next sentence reuses the loaded file and only seeks.
+  expect(audio.currentTime).toBe(3.5);
+  await Promise.resolve();
+  expect(starts).toEqual([0, 1]);
+  audio.currentTime = 5.02;
+  audio.dispatchEvent(new Event('timeupdate'));
+  expect(results).toEqual(['ended']);
+});
+
+test('a sentence without usable boundaries falls back to its own clip', () => {
+  const sentence = { id: 's1', idx: 0, text: 'Hej!', translationEs: '', tokens: [] };
+  expect(contentSentenceClip({ ...sentence, startMs: 0, endMs: 900 }, 'da-DK', 'blob:x')).toEqual({ url: 'blob:x', startMs: 0, endMs: 900 });
+  expect(contentSentenceClip({ ...sentence, startMs: 900, endMs: 900 }, 'da-DK', 'blob:x')).toEqual({ text: 'Hej!', langTag: 'da-DK' });
+  expect(contentSentenceClip({ ...sentence, startMs: 0, endMs: 900 }, 'da-DK', undefined)).toEqual({ text: 'Hej!', langTag: 'da-DK' });
+});
+
+test('a perception block fills its trials even with one recorded pair and alternates contrasts', () => {
+  const round = buildPerceptionRound(danishPack.contrasts, 9);
+  expect(round.length).toBe(9);
+  expect(new Set(round.map(({ pair }) => pair.id))).toEqual(new Set(['pair-hun-hund']));
+
+  const stod = danishPack.contrasts[0]!;
+  const fake = { ...stod, id: 'other', pairs: stod.pairs.slice(0, 1).map((pair) => ({ ...pair, id: 'other-pair', contrastId: 'other' })) };
+  expect(buildPerceptionRound([stod, fake], 4).map(({ contrast }) => contrast.id)).toEqual([stod.id, 'other', stod.id, 'other']);
+  expect(buildPerceptionRound([{ ...stod, pairs: [] }], 4)).toEqual([]);
 });

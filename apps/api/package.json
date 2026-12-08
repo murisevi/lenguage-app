@@ -12,6 +12,7 @@
   "dependencies": {
     "@lenguage/core": "workspace:*",
     "@lenguage/db": "workspace:*",
+    "@lenguage/lang-da": "workspace:*",
     "hono": "^4.7.6",
     "zod": "^3.24.2"
   }

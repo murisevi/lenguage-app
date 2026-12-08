@@ -73,7 +73,7 @@ describe('apps/api · Local-First Event Sync & Feedback', () => {
 
   test('writing feedback catches Danish V2 mistake in heuristic fallback', async () => {
     const store = new SqliteSyncStore(':memory:');
-    const app = createApp({ store });
+    const app = createApp({ store, ai: { env: {} } });
 
     const res = await app.request('/api/ai/feedback', {
       method: 'POST',

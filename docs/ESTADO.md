@@ -1,6 +1,6 @@
 # Estado de Klang
 
-Actualizado el 7 de diciembre de 2026.
+Actualizado el 8 de diciembre de 2026.
 
 ## Objetivo y punto de partida
 
@@ -12,7 +12,7 @@ Klang es una app personal para aprender danés desde A0 en PC y en iPhone, con p
 
 - **Aplicación local-first.** Hoy, Sesión, Biblioteca, Lector, Oído y Progreso. La web usa React, Vite, IndexedDB con Dexie y un service worker para la compilación de producción. Hay importación manual de texto danés, consulta de vocabulario, grabación de voz para practicar y copia del progreso en JSON. [Rutas de la aplicación](../apps/web/src/router.tsx) · [Service worker](../apps/web/src/sw.ts)
 - **Motor de aprendizaje.** Grafo de vocabulario y gramática, historial de eventos, repaso FSRS con recuperación activa, planificación diaria y modo rescate. El paquete danés contiene cinco diálogos A0, vocabulario y expresiones, notas gramaticales, contrastes fonéticos y números de 0 a 99. [Motor](../packages/core/src/index.ts) · [Paquete danés](../packages/lang-da/src/pack.ts)
-- **API.** Hono con SQLite persistente por defecto y PostgreSQL opcional mediante Drizzle. Incluye sincronización idempotente por identificador de evento, intercambio de textos importados y corrección de escritura en `POST /api/ai/feedback`. La corrección dispone de una alternativa heurística local cuando faltan credenciales de los proveedores. [Rutas de la API](../apps/api/src/app.ts) · [Configuración de ejemplo](../.env.example)
+- **API.** Hono con SQLite persistente por defecto y PostgreSQL opcional mediante Drizzle. Incluye sincronización idempotente por identificador de evento, intercambio de textos importados y corrección de escritura en `POST /api/feedback/writing`, tutor contextual e importación de artículos y audio, descritos en la [Fase 3](#fase-3--producción-con-feedback-y-contenido-real). Sin credenciales de los proveedores, la corrección y el tutor usan las reglas locales del paquete danés. [Rutas de la API](../apps/api/src/app.ts) · [Configuración de ejemplo](../.env.example)
 - **Audio A0.** Supertonic 3 aporta los MP3 de los diálogos, el vocabulario, los números y los componentes de horas y precios. Oído cuenta con la grabación nativa «hun / hund» para practicar el *stød*. Los textos importados sin archivo de audio pueden usar la voz danesa del dispositivo. [Corpus inicial](../packages/lang-da/src/seed/a0-pack.ts) · [Créditos de audio](../apps/web/public/audio/da/creditos.txt)
 - **Velocidad.** Lector, ficha de vocabulario, Sesión y Oído comparten el ajuste de 0,7×, 0,8×, 0,9× o 1,0× y lo guardan en cada dispositivo. En los MP3 cambia durante la reproducción y conserva la posición y el tono. La voz del dispositivo toma el ajuste al empezar cada frase o repetición. [Reproductor](../apps/web/src/audio/playback.ts) · [Investigación y decisiones](../README.md#velocidad-de-escucha)
 
@@ -59,8 +59,48 @@ Pasaron la comprobación de tipos, 20 pruebas y la compilación con 252 recursos
 
 **Oído → Medición a 14 días** usa los primeros diez intentos de cada contraste como referencia y reúne diez intentos comparables a partir de dos semanas después, con la misma distribución de pares y locutores. Con el banco completo, registrar el resultado antes y después en los seis contrastes y comprobar también el bucle, los clips A0 y la grabación en el iPhone instalado. [Criterio de salida](02-plan-de-implementacion.md)
 
+## Revisión de la Fase 2
+
+El 8 de diciembre de 2026 se revisó el código de la Fase 2 y se corrigieron estos fallos:
+
+- **Sincronización con historiales largos.** La subida mandaba todos los eventos pendientes en una sola petición, y la API rechaza más de 500. Tras unas nueve sesiones sin red, o al importar una copia JSON, la sincronización quedaba bloqueada. Ahora se envían por lotes. La descarga entregaba como máximo 1000 eventos pero movía el cursor al último evento del servidor, así que un dispositivo nuevo perdía el resto. Ahora la API pagina, el cursor avanza solo hasta el último evento entregado y se guarda por idioma. [Motor de sincronización](../apps/web/src/sync/syncEngine.ts) · [Almacén de la API](../apps/api/src/store.ts)
+- **Bloque de Oído de la sesión.** Con un solo par grabado ofrecía un único ensayo para un bloque de 2 a 4 minutos. Ahora prepara tres ensayos por minuto, con un mínimo de seis, y alterna contrastes y voces cuando hay más de una. La palabra objetivo se sortea en cada ensayo. [Ronda de percepción](../apps/web/src/audio/minimalPairs.ts)
+- **Pares mínimos mal clasificados.** «men / mænd» estaba en el contraste e/æ, pero las dos palabras tienen [ɛ] y solo difieren en el *stød*: pasa al contraste de *stød* y en e/æ entra «le / læ». «ved / hvid» estaba en *blødt d*, pero las dos terminan en d blanda: se sustituye por «glad / glat». También se quitó una voz sintética sin archivos del par «so / sø». Ninguno de estos pares tenía grabaciones, así que la práctica actual no cambia; cambia la lista de lo que falta grabar. [Banco de contrastes](../packages/lang-da/src/phonology/contrasts.ts)
+- **Repaso cortado.** Una palabra de un texto importado añadida al repaso no tenía ficha en el léxico. Cuando le tocaba, la sesión mostraba «Sin tarjetas pendientes» y saltaba el resto del bloque, y las tarjetas nuevas van primero. Ahora esas palabras tienen nodo propio y la sesión omite cualquier tarjeta sin ficha en vez de cortar el bloque.
+- **Sesión abierta directamente.** Al recargar la sesión o reabrir la app en esa pantalla, el plan se fijaba antes de leer el historial del dispositivo y salía sin repasos. Ahora espera a que el historial esté cargado. [Sesión](../apps/web/src/pages/SessionPage.tsx)
+
+Sigue pendiente la salida de la Fase 2 descrita arriba: grabaciones nativas de los otros contrastes y la medición a 14 días.
+
+## Fase 3 · Producción con feedback y contenido real
+
+- **Escritura con corrección inmediata.** `POST /api/feedback/writing` devuelve la forma corregida, una alternativa natural, una explicación breve en español, la lista de errores, las notas gramaticales relacionadas y las palabras que conviene reforzar. Esas palabras salen de los fragmentos corregidos y el alumno decide si las añade al repaso. Con `GEMINI_API_KEY`, `ANTHROPIC_API_KEY` u `OPENAI_API_KEY` responde un modelo con salida JSON validada. Sin claves, o si el proveedor falla, responde una revisión local por reglas (orden V2, en/et, presente en -r y æ/ø/å) que la app presenta como tal. La ruta anterior `/api/ai/feedback` sigue respondiendo para las copias instaladas de la versión previa. [Proveedores](../apps/api/src/ai.ts) · [Revisión local](../packages/lang-da/src/production/review.ts) · [Práctica de escritura](../apps/web/src/components/WritingPractice.tsx)
+- **Cola sin conexión.** Cada respuesta se guarda primero como evento. Si el servidor no responde, queda pendiente. Al reconectar, el dispositivo que la escribió pide la corrección y la guarda como un evento aparte que se sincroniza con el resto. Si ese dispositivo no vuelve en 24 horas, cualquier otro puede pedirla. Progreso muestra el historial de escritura y los pendientes. [Estado del alumno](../apps/web/src/state/LearnerProvider.tsx)
+- **Tutor en el Lector.** Al tocar una palabra, la ficha ofrece «¿Por qué aquí dice X?» con la frase a la vista. `POST /api/tutor/explain` usa el modelo configurado con el análisis local como apoyo. Sin red o sin claves, explica con el paquete danés: V2 en afirmaciones y preguntas, modal + infinitivo, sufijo definido, presente, expresiones fijas, compuestos y partículas. Las respuestas de un modelo se guardan en el dispositivo para consultarlas sin red. [Tutor local](../packages/lang-da/src/grammar/tutor.ts) · [Panel](../apps/web/src/components/TutorPanel.tsx)
+- **Importador.** **Biblioteca → Importar danés real** acepta texto pegado, una URL o un audio con su transcripción, y muestra la cobertura antes de guardar. La URL la descarga la API y extrae el artículo. Solo acepta direcciones públicas http o https, revisa cada redirección y corta a los 3 MB o 10 segundos. La división en frases respeta abreviaturas, horas y fechas. Las palabras fuera del léxico cuentan como desconocidas y se marcan en el Lector; los nombres propios y las cifras quedan fuera del cálculo. El alumno puede guardar su propia glosa de una palabra y añadirla al repaso. Los textos importados con la versión anterior se vuelven a etiquetar una vez. [Diálogo de importación](../apps/web/src/components/ImportDialog.tsx) · [Descarga de artículos](../apps/api/src/importer.ts) · [Tokenización](../packages/lang-da/src/import/text.ts)
+- **Audio importado.** El episodio se guarda en el dispositivo y en la API, hasta 40 MB. Los demás dispositivos lo descargan una vez y lo conservan para usarlo sin red. Cada frase suena desde su tramo de la grabación. Los tiempos empiezan estimados por la longitud de cada frase. **Lector → Ajustar tiempos** permite corregirlos tocando al empezar cada frase, también a velocidad reducida. [Editor de tiempos](../apps/web/src/components/TimingEditor.tsx)
+
+**Verificación del 8 de diciembre de 2026.** `bun run typecheck` pasó en los cinco paquetes y `bun run test` pasó 55 pruebas. `bun run build` generó el service worker con 252 recursos en precaché y el mismo aviso de Vite sobre el tamaño del bloque JavaScript. Una prueba de navegador con Chrome 158 sobre la compilación de producción y la API con SQLite en memoria, sin claves de IA, superó sus 17 comprobaciones sin errores de consola. Cubrió:
+
+- la importación con vista previa de cobertura, la glosa propia con alta en repaso y los nombres propios fuera de la cobertura;
+- el tutor en un diálogo semilla y la corrección inmediata;
+- una respuesta escrita sin red y corregida sola al reconectar;
+- un audio importado, la reproducción de una frase y el ajuste de tiempos;
+- el repaso de la palabra importada con su glosa en una sesión abierta directamente, y 12 ensayos en el bloque de Oído;
+- la llegada a un segundo perfil de tamaño móvil del texto, la glosa, los tiempos, el audio y las dos correcciones.
+
+La API también importó `https://example.com/` y rechazó una dirección local. Las pruebas con proveedores simulados comprueban la petición a Anthropic (`claude-haiku-5-5`, versión de API `2026-10-21`, esquema JSON y sin `temperature`) y la vuelta a las reglas locales ante una respuesta inválida. **No se ha hecho ninguna llamada real a Gemini, Anthropic ni OpenAI.**
+
+**Pendiente en la Fase 3.**
+
+1. **COR y alineación forzada.** El plan prevé tokenizar con COR y alinear con WhisperX en `services/pipeline`. Dependen de las pruebas 0.1 y 0.3 de la Fase 0, que siguen sin hacerse. Mientras tanto, la importación usa el léxico A0 y los tiempos se ajustan a mano. [Fase 0](02-plan-de-implementacion.md)
+2. **Proveedor real.** Poner una clave en `.env`, escribir varias respuestas A0 y comprobar la calidad y la latencia de la corrección y del tutor. Los modelos por defecto se cambian con `GEMINI_MODEL`, `ANTHROPIC_MODEL` y `OPENAI_MODEL`. [Configuración de ejemplo](../.env.example)
+3. **PostgreSQL.** El audio importado usa la tabla nueva `media_files`. Con `DATABASE_URL`, ejecutar `bun run --cwd packages/db db:push` antes de arrancar la API.
+4. **iPhone.** Igual que en las fases anteriores, falta probar en el iPhone instalado la importación de audio desde Archivos, el ajuste de tiempos al tacto y la cola de escritura en modo avión.
+
+Límites conocidos: la API comprueba la dirección de una URL al resolverla, pero la descarga la resuelve otra vez, así que no detecta un cambio de DNS entre los dos pasos. Para un servidor personal es suficiente. La copia JSON de Progreso no incluye el audio importado, que sigue en la API y en cada dispositivo.
+
 ## Cómo retomar el repositorio
 
 - Desde la raíz, `bun install` y `bun run dev` arrancan la web en `localhost:5173` y la API en `localhost:8787`. Para reproducir las comprobaciones técnicas, usar `bun run typecheck`, `bun run test` y `bun run build`. [README](../README.md)
-- Al actualizar este documento, gran parte de la implementación está en archivos sin registrar en Git. Continuar desde la misma copia local o partir de un commit que incluya los cambios pertinentes al crear un *worktree*. Comprobar primero `git status --short`.
+- El trabajo de las Fases 1 a 3 está en Git, en la rama `fase-3`, hasta que se integre en `master`. Comprobar primero `git status --short` y la rama activa.
 - Consultar el [plan](02-plan-de-implementacion.md) y la [arquitectura](01-arquitectura-y-stack.md) para el diseño previsto. Para el comportamiento actual, revisar el código y las pruebas. [La investigación inicial](../aprender-danes/LEEME.md) sirve como referencia y se contrasta con fuentes independientes cuando afecta a una decisión.

@@ -8,24 +8,46 @@ import {
   Play,
   Plus,
   RotateCcw,
-  Send,
   Square,
+  Timer,
   Volume2,
 } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import {
   computeContentCoverage,
+  isLearnerDefinedNodeId,
+  learnerDefinedNodeId,
   makeCardKey,
+  type ContentToken,
   type KnowledgeNode,
   type NodeId,
-  type WritingFeedbackResponse,
 } from '@lenguage/core';
-import { sentenceClip, stopPlayback } from '../audio/playback.ts';
+import { useMediaUrl } from '../audio/media.ts';
+import { contentSentenceClip, stopPlayback } from '../audio/playback.ts';
 import { useAudioPlayback, useVoiceRecorder } from '../audio/speechEngine.ts';
-import { NodeInspectorSheet } from '../components/NodeInspectorSheet.tsx';
+import { NON_LEXICAL_PREFIX, NodeInspectorSheet } from '../components/NodeInspectorSheet.tsx';
 import { PlaybackSpeedControl } from '../components/PlaybackSpeedControl.tsx';
-import { useLearner } from '../state/LearnerProvider.tsx';
-import { requestWritingFeedback } from '../sync/syncEngine.ts';
+import { TimingEditor } from '../components/TimingEditor.tsx';
+import type { TutorContext } from '../components/TutorPanel.tsx';
+import { WritingPractice } from '../components/WritingPractice.tsx';
+import { learnerNode, useLearner } from '../state/LearnerProvider.tsx';
+
+/** Whether each token was preceded by whitespace in the original sentence. */
+const spacingCache = new WeakMap<readonly ContentToken[], boolean[]>();
+function spacing(text: string, tokens: readonly ContentToken[]): boolean[] {
+  const cached = spacingCache.get(tokens);
+  if (cached) return cached;
+  let cursor = 0;
+  const result = tokens.map((token, index) => {
+    const at = text.indexOf(token.surface, cursor);
+    if (at < 0) return index > 0 && !token.isPunctuation;
+    const spaced = at > 0 && /\s/.test(text[at - 1]!);
+    cursor = at + token.surface.length;
+    return spaced;
+  });
+  spacingCache.set(tokens, result);
+  return result;
+}
 
 export function ReaderPage() {
   const { contentId } = useParams({ from: '/reader/$contentId' });
@@ -38,10 +60,10 @@ function ReaderContent({ contentId }: { contentId: string }) {
     allContents,
     nodeMap,
     projection,
-    preferences,
     appendEvent,
     enrollNodes,
     completeContentWithImplicitExposures,
+    updateImportedContent,
   } = useLearner();
 
   const content = useMemo(
@@ -58,17 +80,17 @@ function ReaderContent({ contentId }: { contentId: string }) {
   const [inspectedNode, setInspectedNode] = useState<KnowledgeNode | null>(null);
   const [inspectedMwes, setInspectedMwes] = useState<KnowledgeNode[]>([]);
   const [inspectedSentenceId, setInspectedSentenceId] = useState<string | undefined>();
+  const [tutorContext, setTutorContext] = useState<TutorContext | undefined>();
   const [lookedUpIds, setLookedUpIds] = useState<Set<NodeId>>(new Set());
 
   const [completedBanner, setCompletedBanner] = useState<string | null>(null);
-  const [writingText, setWritingText] = useState('');
-  const [writingLoading, setWritingLoading] = useState(false);
-  const [writingFeedback, setWritingFeedback] = useState<WritingFeedbackResponse | null>(null);
+  const [editingTimings, setEditingTimings] = useState(false);
 
   const startedAtRef = useRef(Date.now());
   const recordedAudio = useRef<HTMLAudioElement>(null);
   const recorder = useVoiceRecorder();
   const audio = useAudioPlayback();
+  const recording = useMediaUrl(content?.audioMediaId);
 
   if (!content) {
     return (
@@ -89,7 +111,8 @@ function ReaderContent({ contentId }: { contentId: string }) {
     .filter((n) => !projection.cards.has(makeCardKey(n.id, 'listening_meaning')))
     .map((n) => n.id);
 
-  const usesDeviceVoice = content.sentences.some((s) => !s.audioUrl && !s.slowAudioUrl);
+  const hasRecording = Boolean(content.audioMediaId);
+  const usesDeviceVoice = content.sentences.some((s) => !s.audioUrl && !s.slowAudioUrl) && !(hasRecording && recording.url);
   const hasAlternativeRecording = content.sentences.some((s) => s.audioUrl && s.slowAudioUrl);
   const micBusy = recorder.isRecording || recorder.isRequesting;
   const playSentence = (idx: number, chainNext = false, loop = false) => {
@@ -99,7 +122,7 @@ function ReaderContent({ contentId }: { contentId: string }) {
     recordedAudio.current?.pause();
     if (idx !== activeIdx) recorder.clearRecording();
     setActiveIdx(idx);
-    audio.play(sentences.map((s) => sentenceClip(s, pack.bcp47SpeechTag, preferSlowRecording)), {
+    audio.play(sentences.map((s) => contentSentenceClip(s, pack.bcp47SpeechTag, recording.url, preferSlowRecording)), {
       loop,
       onStart: (offset) => setActiveIdx(idx + offset),
     });
@@ -113,39 +136,43 @@ function ReaderContent({ contentId }: { contentId: string }) {
     }
   };
 
-  const handleTokenClick = async (
-    nodeId: string | undefined,
-    mweIds: string[] | undefined,
-    sentenceId: string,
-    surface: string
-  ) => {
-    const mweNodes = (mweIds ?? [])
+  const handleTokenClick = async (token: ContentToken, sentenceId: string) => {
+    const sentence = content.sentences.find((entry) => entry.id === sentenceId);
+    const mweNodes = (token.mweIds ?? [])
       .map((id) => nodeMap.get(id))
       .filter((n): n is KnowledgeNode => Boolean(n));
 
-    let node = nodeId ? nodeMap.get(nodeId) : undefined;
-    if (!node) {
-      // Dynamic placeholder node for words in imported texts outside the A0 seed lexicon
-      node = {
-        id: `da:raw:${surface.toLowerCase()}`,
+    // Seed dialogues leave names and a few words outside the lexicon without a node.
+    const isName = !token.nodeId && /^\p{Lu}/u.test(token.surface);
+    if (token.isNonLexical || isName) {
+      // Proper names and figures: shown for reference, outside coverage and review.
+      setInspectedNode({
+        id: `${NON_LEXICAL_PREFIX}${token.surface}`,
         languageId: pack.id,
         kind: 'lemma',
-        canonicalKey: `RAW.${surface.toLowerCase()}`,
-        display: surface,
-        glossEs: 'Palabra fuera del tramo A0 semilla (añadible a repaso o lista COR en Fase 0)',
-        partOfSpeech: 'token importado',
-      };
+        canonicalKey: token.surface,
+        display: token.surface,
+        glossEs: /\p{N}/u.test(token.surface) ? 'Cifra' : 'Nombre propio',
+        partOfSpeech: 'no cuenta en la cobertura',
+      });
+    } else {
+      const nodeId = token.nodeId ?? learnerDefinedNodeId(pack.id, token.surface);
+      const node = nodeMap.get(nodeId) ?? learnerNode(pack, nodeId, token.surface.toLowerCase(), sentence?.text);
+      setInspectedNode(node);
+      // Log pure consultation (addedToSrs = false -> NEVER auto-penalizes!)
+      void appendEvent({
+        kind: 'node_lookup',
+        payload: { nodeId: node.id, contentId: content.id, sentenceId, addedToSrs: false },
+      });
     }
-
-    setInspectedNode(node);
     setInspectedMwes(mweNodes);
     setInspectedSentenceId(sentenceId);
-
-    // Log pure consultation (addedToSrs = false -> NEVER auto-penalizes!)
-    await appendEvent({
-      kind: 'node_lookup',
-      payload: { nodeId: node.id, contentId: content.id, sentenceId, addedToSrs: false },
-    });
+    setTutorContext(sentence ? {
+      sentence: sentence.text,
+      translationEs: sentence.translationEs || undefined,
+      focus: token.surface,
+      focusNodeId: token.nodeId,
+    } : undefined);
   };
 
   const handleComplete = async () => {
@@ -166,32 +193,6 @@ function ReaderContent({ contentId }: { contentId: string }) {
     setCompletedBanner(
       `Registrado en «${mode === 'input' ? 'Comprender' : 'Fluidez'}» · ${implicitCount} nodos recibieron exposición implícita en tu modelo.`
     );
-  };
-
-  const handleWritingSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!writingText.trim()) return;
-    setWritingLoading(true);
-    const fb = await requestWritingFeedback({
-      languageId: pack.id,
-      explanationLanguage: preferences.explanationLanguage,
-      prompt: content.reflectionPromptEs ?? `Escribe 1-2 frases sobre «${content.title}».`,
-      contextText: content.sentences.map((s) => s.text).join(' '),
-      learnerResponse: writingText.trim(),
-    });
-    setWritingFeedback(fb);
-    setWritingLoading(false);
-
-    await appendEvent({
-      kind: 'production_submission',
-      payload: {
-        contentId: content.id,
-        prompt: content.reflectionPromptEs ?? content.title,
-        responseText: writingText.trim(),
-        durationMs: 90_000,
-        feedbackText: `${fb.correctedText} — ${fb.explanation}`,
-      },
-    });
   };
 
   return (
@@ -313,6 +314,41 @@ function ReaderContent({ contentId }: { contentId: string }) {
       {audio.error && <p role="status" className="text-xs text-[var(--strand-output)]">{audio.error}</p>}
       {recorder.error && <p className="text-xs font-semibold text-[var(--strand-output)]">{recorder.error}</p>}
 
+      {hasRecording && (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <p role="status" className="text-[var(--muted)]">
+            {recording.status === 'loading' && 'Preparando el audio del episodio…'}
+            {recording.status === 'missing' && 'El audio de este episodio aún no está en este dispositivo. Se descargará al tener conexión; mientras tanto se usa la voz del dispositivo.'}
+            {recording.status === 'ready' && (content.timingSource === 'estimated'
+              ? 'Tiempos de frase aproximados: si una frase empieza o termina cortada, ajústalos.'
+              : 'Cada frase suena desde su tramo de la grabación.')}
+          </p>
+          {recording.status === 'ready' && !editingTimings && (
+            <button
+              type="button"
+              onClick={() => {
+                audio.stop();
+                setEditingTimings(true);
+              }}
+              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--ink)] px-3 font-bold"
+            >
+              <Timer className="h-3.5 w-3.5" /> Ajustar tiempos
+            </button>
+          )}
+        </div>
+      )}
+      {editingTimings && recording.url && (
+        <TimingEditor
+          content={content}
+          recordingUrl={recording.url}
+          onCancel={() => setEditingTimings(false)}
+          onSave={(sentences) => {
+            void updateImportedContent({ ...content, sentences, timingSource: 'tapped' });
+            setEditingTimings(false);
+          }}
+        />
+      )}
+
       {/* A0 Cold-Start Seed Pre-Brief */}
       {seedNodes.length > 0 && unenrolledSeedIds.length > 0 && (
         <section className="rounded-2xl border border-[var(--border)] bg-[var(--warm)] p-4">
@@ -339,7 +375,11 @@ function ReaderContent({ contentId }: { contentId: string }) {
               <button
                 key={n.id}
                 type="button"
-                onClick={() => setInspectedNode(n)}
+                onClick={() => {
+                  setInspectedNode(n);
+                  setInspectedMwes([]);
+                  setTutorContext(undefined);
+                }}
                 className="rounded-full border border-[var(--ink)]/20 bg-[var(--surface)] px-2.5 py-1 text-xs font-semibold hover:border-[var(--ink)]"
               >
                 <span lang={pack.id} className="font-bold">
@@ -393,36 +433,33 @@ function ReaderContent({ contentId }: { contentId: string }) {
                       </button>
                     ) : (
                       <p lang={pack.id} className="text-lg leading-relaxed font-medium">
-                        {sentence.tokens.map((tok, tIdx) => {
+                        {sentence.tokens.map((tok, tIdx, all) => {
+                          const spaceBefore = spacing(sentence.text, all)[tIdx] ? ' ' : '';
                           if (tok.isPunctuation) {
-                            return <span key={tIdx}>{tok.surface}</span>;
+                            return <span key={tIdx}>{spaceBefore}{tok.surface}</span>;
                           }
+                          const isNewWord = Boolean(tok.nodeId && isLearnerDefinedNodeId(tok.nodeId)
+                            && (projection.nodes.get(tok.nodeId)?.status ?? 'unseen') === 'unseen');
                           const hasMwe = (tok.mweIds?.length ?? 0) > 0;
                           const isSelected =
                             inspectedNode?.id &&
                             (inspectedNode.id === tok.nodeId ||
                               tok.mweIds?.includes(inspectedNode.id));
-                          const spaceBefore = tIdx > 0 ? ' ' : '';
 
                           return (
                             <span key={tIdx}>
                               {spaceBefore}
                               <button
                                 type="button"
-                                onClick={() =>
-                                  void handleTokenClick(
-                                    tok.nodeId,
-                                    tok.mweIds,
-                                    sentence.id,
-                                    tok.surface
-                                  )
-                                }
+                                onClick={() => void handleTokenClick(tok, sentence.id)}
                                 className={`rounded-md px-0.5 transition ${
                                   isSelected
                                     ? 'bg-[var(--surface)] ring-2 ring-[var(--ink)]'
                                     : hasMwe
                                       ? 'underline decoration-[var(--strand-study)] decoration-2 underline-offset-4 hover:bg-[var(--warm)]'
-                                      : 'hover:bg-[var(--warm)]'
+                                      : isNewWord
+                                        ? 'underline decoration-[var(--strand-output)] decoration-dotted underline-offset-4 hover:bg-[var(--warm)]'
+                                        : 'hover:bg-[var(--warm)]'
                                 }`}
                               >
                                 {tok.surface}
@@ -433,7 +470,7 @@ function ReaderContent({ contentId }: { contentId: string }) {
                       </p>
                     )}
 
-                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                    {sentence.translationEs && <div className="mt-2 flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={() =>
@@ -448,7 +485,7 @@ function ReaderContent({ contentId }: { contentId: string }) {
                       >
                         {showTrans ? 'Ocultar traducción' : 'Ver traducción'}
                       </button>
-                    </div>
+                    </div>}
 
                     {showTrans && (
                       <p className="mt-2 text-sm text-[var(--muted)]">{sentence.translationEs}</p>
@@ -480,63 +517,15 @@ function ReaderContent({ contentId }: { contentId: string }) {
 
           {/* Immediate Production Mini-Prompt */}
           <section className="mt-2 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
-            <h2 className="font-display text-lg font-extrabold">
-              Producción inmediata (feedback al instante)
-            </h2>
-            <p className="mt-1 text-xs text-[var(--muted)]">
-              {content.reflectionPromptEs ??
-                `Escribe 1–2 frases en danés resumiendo o respondiendo a «${content.title}».`}
+            <h2 className="font-display text-lg font-extrabold">Escribe y recibe corrección</h2>
+            <p className="mt-1 mb-3 text-xs text-[var(--muted)]">
+              {content.reflectionPromptEs ?? `Escribe 1–2 frases en danés resumiendo o respondiendo a «${content.title}».`}
             </p>
-            <form onSubmit={(e) => void handleWritingSubmit(e)} className="mt-3 flex flex-col gap-2.5">
-              <textarea
-                rows={3}
-                lang={pack.id}
-                placeholder="Escribe aquí en danés…"
-                value={writingText}
-                onChange={(e) => setWritingText(e.target.value)}
-                className="rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-3 text-sm"
-              />
-              <div className="flex flex-wrap items-center gap-1.5">
-                {pack.specialChars.map((ch) => (
-                  <button
-                    key={ch}
-                    type="button"
-                    onClick={() => setWritingText((prev) => prev + ch)}
-                    className="font-display h-9 w-9 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-base font-bold"
-                  >
-                    {ch}
-                  </button>
-                ))}
-                <button
-                  type="submit"
-                  disabled={writingLoading || !writingText.trim()}
-                  className="ml-auto inline-flex h-10 items-center gap-1.5 rounded-full bg-[var(--strand-output)] px-4 text-xs font-bold text-white disabled:opacity-50"
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  {writingLoading ? 'Revisando…' : 'Comprobar ahora'}
-                </button>
-              </div>
-            </form>
-
-            {writingFeedback && (
-              <div className="mt-3 rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-3.5 text-xs">
-                <p className="font-bold text-[var(--ink)]">
-                  Forma sugerida:{' '}
-                  <span lang={pack.id} className="font-semibold">
-                    {writingFeedback.correctedText}
-                  </span>
-                </p>
-                {writingFeedback.naturalAlternative && (
-                  <p className="mt-1 text-[var(--muted)]">
-                    <strong className="text-[var(--ink)]">Alternativa natural:</strong>{' '}
-                    {writingFeedback.naturalAlternative}
-                  </p>
-                )}
-                <p className="mt-1.5 leading-relaxed text-[var(--muted)]">
-                  {writingFeedback.explanation}
-                </p>
-              </div>
-            )}
+            <WritingPractice
+              key={content.id}
+              contentId={content.id}
+              prompt={content.reflectionPromptEs ?? `Escribe 1–2 frases sobre «${content.title}».`}
+            />
           </section>
         </div>
 
@@ -549,10 +538,18 @@ function ReaderContent({ contentId }: { contentId: string }) {
               contentId={content.id}
               sentenceId={inspectedSentenceId}
               onClose={() => setInspectedNode(null)}
-              onSelectNode={(n) => setInspectedNode(n)}
+              onSelectNode={(n) => {
+                setInspectedNode(n);
+                setTutorContext((previous) => previous && {
+                  ...previous,
+                  focus: n.kind === 'mwe' ? n.display.replace(/[…?!.]+$/u, '') : previous.focus,
+                  focusNodeId: n.id,
+                });
+              }}
               onAddedToSrs={(nodeId) =>
                 setLookedUpIds((prev) => new Set([...prev, nodeId]))
               }
+              tutor={tutorContext}
             />
           ) : (
             <div className="hidden rounded-3xl border border-dashed border-[var(--border)] bg-[var(--surface)] p-5 text-xs text-[var(--muted)] md:block">

@@ -1,5 +1,6 @@
-import { Download, RefreshCw, Upload } from 'lucide-react';
+import { Download, PenLine, RefreshCw, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
+import { FeedbackCard } from '../components/WritingPractice.tsx';
 import { exportFullBackup, importFullBackup } from '../db/localDb.ts';
 import { useLearner } from '../state/LearnerProvider.tsx';
 
@@ -12,9 +13,13 @@ export function ProgressPage() {
     syncStatus,
     pendingSyncCount,
     lastSyncedAt,
+    pendingFeedbackCount,
+    feedbackQueueBusy,
+    processFeedbackQueue,
     updatePreferences,
     triggerSync,
   } = useLearner();
+  const recentWriting = projection.productionSubmissions.slice(0, 6);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
@@ -125,6 +130,60 @@ export function ProgressPage() {
           </div>
         </section>
       )}
+
+      {/* Writing history with immediate or queued corrections */}
+      <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 font-display text-lg font-extrabold">
+            <PenLine className="h-5 w-5" /> Escritura
+          </h2>
+          {pendingFeedbackCount > 0 && (
+            <button
+              type="button"
+              disabled={feedbackQueueBusy}
+              onClick={() => void processFeedbackQueue()}
+              className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[var(--ink)] px-4 text-xs font-bold text-white disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${feedbackQueueBusy ? 'animate-spin' : ''}`} />
+              {feedbackQueueBusy ? 'Corrigiendo…' : `Corregir ${pendingFeedbackCount} pendiente${pendingFeedbackCount === 1 ? '' : 's'}`}
+            </button>
+          )}
+        </div>
+        <p className="mt-1 text-xs text-[var(--muted)]">
+          {projection.productionSubmissions.length} respuestas escritas. Las que escribes sin conexión se corrigen solas al reconectar.
+        </p>
+        {recentWriting.length > 0 && (
+          <ul className="mt-3 divide-y divide-[var(--border)]">
+            {recentWriting.map((entry) => (
+              <li key={entry.eventId} className="py-3 text-sm">
+                <details>
+                  <summary className="cursor-pointer">
+                    <span lang={pack.id} className="font-semibold">{entry.responseText}</span>
+                    <span className="block text-xs text-[var(--muted)]">
+                      {new Date(entry.createdAt).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })} ·{' '}
+                      {entry.status === 'pending'
+                        ? 'Corrección pendiente'
+                        : entry.feedback
+                          ? entry.feedback.isCorrect ? 'Correcta' : `${entry.feedback.issues.length || 'Con'} corrección${entry.feedback.issues.length === 1 ? '' : 'es'}`
+                          : 'Corregida'}
+                    </span>
+                  </summary>
+                  <div className="mt-2">
+                    <p className="mb-2 text-xs text-[var(--muted)]">{entry.prompt}</p>
+                    {entry.feedback ? (
+                      <FeedbackCard feedback={entry.feedback} responseText={entry.responseText} />
+                    ) : entry.feedbackText ? (
+                      <p className="rounded-2xl bg-[var(--bg)] p-3 text-xs">{entry.feedbackText}</p>
+                    ) : (
+                      <p className="text-xs text-[var(--muted)]">Se pedirá la corrección cuando haya conexión con el servidor.</p>
+                    )}
+                  </div>
+                </details>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
       {/* Settings & Sync */}
       <div className="grid grid-cols-1 gap-5 md:grid-cols-2">

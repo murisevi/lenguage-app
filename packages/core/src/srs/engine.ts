@@ -20,6 +20,7 @@ import {
   type SrsCardState,
   type SrsSkill,
   type Strand,
+  type WritingFeedback,
 } from '../domain/types.ts';
 
 const MS_PER_HOUR = 3_600_000;
@@ -174,6 +175,8 @@ export function projectLearnerState(
     fluency: 0,
   };
   const productionSubmissions: LearnerProjection['productionSubmissions'] = [];
+  const feedbackBySubmission = new Map<string, WritingFeedback>();
+  const customNodes: LearnerProjection['customNodes'] = new Map();
 
   let monthlyMinutesInApp = 0;
   let monthlyMinutesExternal = 0;
@@ -374,13 +377,29 @@ export function projectLearnerState(
         productionSubmissions.push({
           eventId: event.eventId,
           createdAt: event.createdAt,
+          deviceId: event.deviceId,
           contentId,
           prompt,
           responseText,
+          durationMs,
           feedbackText,
+          status: feedbackText ? 'ready' : 'pending',
         });
         const mins = Math.min(Math.max(durationMs / 60_000, 0.5), 45);
         creditMinutes(eventMs, 'output', mins);
+        break;
+      }
+
+      case 'production_feedback': {
+        // Later corrections replace earlier ones (events are sorted by time).
+        feedbackBySubmission.set(event.payload.submissionId, event.payload.feedback);
+        break;
+      }
+
+      case 'node_annotated': {
+        const { nodeId, display, glossEs } = event.payload;
+        getOrCreateNodeProgress(nodes, nodeId);
+        customNodes.set(nodeId, { display, glossEs });
         break;
       }
 
@@ -395,6 +414,14 @@ export function projectLearnerState(
         creditMinutes(eventMs, strand, minutes, true);
         break;
       }
+    }
+  }
+
+  for (const submission of productionSubmissions) {
+    const feedback = feedbackBySubmission.get(submission.eventId);
+    if (feedback) {
+      submission.feedback = feedback;
+      submission.status = 'ready';
     }
   }
 
@@ -448,5 +475,6 @@ export function projectLearnerState(
     stage: computeLearnerStage(knownCount),
     newEnrolledToday,
     productionSubmissions: productionSubmissions.reverse(),
+    customNodes,
   };
 }

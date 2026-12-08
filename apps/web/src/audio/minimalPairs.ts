@@ -28,3 +28,21 @@ export function nextRecordedTrial(trials: ReturnType<typeof recordedTrials>, pre
   const choices = differentVoice.length ? differentVoice : differentPair.length ? differentPair : trials;
   return choices[Math.floor(Math.random() * choices.length)];
 }
+
+/**
+ * Trials for a perception block: contrasts take turns and each trial moves to another voice or
+ * pair when the bank has one. A bank with a single recorded pair repeats it; the target word is
+ * drawn at random for every trial, so the answer is never predictable.
+ */
+export function buildPerceptionRound(contrasts: readonly PhonologicalContrast[], count: number) {
+  const pools = contrasts.map(recordedTrials).filter((pool) => pool.length > 0);
+  const round: ReturnType<typeof recordedTrials> = [];
+  let previous: (typeof round)[number] | undefined;
+  for (let index = 0; index < count && pools.length; index++) {
+    const next = nextRecordedTrial(pools[index % pools.length]!, previous);
+    if (!next) break;
+    round.push(next);
+    previous = next;
+  }
+  return round;
+}
