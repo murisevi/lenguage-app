@@ -116,7 +116,8 @@ describe('writing feedback', () => {
       grammarNoteIds: ['da-gram-v2'],
     });
     expect(feedback.explanation).toContain('V2');
-    expect(feedback.reinforceNodeIds).toContain('da:jeg');
+    // Word-order swap does not change the words themselves, so unchanged words are not suggested for reinforcement.
+    expect(feedback.reinforceNodeIds).toEqual([]);
   });
 
   test('uses a configured provider with a JSON schema and validates its answer', async () => {
@@ -139,7 +140,7 @@ describe('writing feedback', () => {
 
     expect(feedback.provider).toBe('anthropic');
     expect(feedback.grammarNoteIds).toEqual(['da-gram-gender-def']);
-    expect(feedback.reinforceNodeIds).toEqual(['da:en', 'da:kaffe']);
+    expect(feedback.reinforceNodeIds).toEqual(['da:en']);
     const call = calls[0]!;
     expect(call.url).toBe('https://api.anthropic.com/v1/messages');
     expect(call.headers['anthropic-version']).toBe('2026-10-21');

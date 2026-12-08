@@ -246,3 +246,122 @@ test('a perception block fills its trials even with one recorded pair and altern
   expect(buildPerceptionRound([stod, fake], 4).map(({ contrast }) => contrast.id)).toEqual([stod.id, 'other', stod.id, 'other']);
   expect(buildPerceptionRound([{ ...stod, pairs: [] }], 4)).toEqual([]);
 });
+
+class MockSpeechSynthesis extends EventTarget {
+  voices: SpeechSynthesisVoice[] = [];
+  spoken: { text: string; lang: string; rate: number }[] = [];
+  cancelled = 0;
+  onvoiceschanged: ((this: SpeechSynthesis, ev: Event) => unknown) | null = null;
+  paused = false;
+  pending = false;
+  speaking = false;
+
+  getVoices(): SpeechSynthesisVoice[] {
+    return this.voices;
+  }
+
+  speak(utterance: SpeechSynthesisUtterance) {
+    this.spoken.push({ text: utterance.text, lang: utterance.lang, rate: utterance.rate });
+    utterance.onstart?.(new Event('start') as SpeechSynthesisEvent);
+    utterance.onend?.(new Event('end') as SpeechSynthesisEvent);
+  }
+
+  cancel() {
+    this.cancelled += 1;
+  }
+
+  pause() {}
+  resume() {}
+}
+
+class MockUtterance {
+  text: string;
+  lang = '';
+  voice: SpeechSynthesisVoice | null = null;
+  rate = 1;
+  onstart: ((ev: SpeechSynthesisEvent) => void) | null = null;
+  onend: ((ev: SpeechSynthesisEvent) => void) | null = null;
+  onerror: ((ev: SpeechSynthesisEvent) => void) | null = null;
+
+  constructor(text: string) {
+    this.text = text;
+  }
+}
+
+test('speechSynthesis waits for delayed voiceschanged before concluding no Danish voice exists (QA-11)', async () => {
+  const originalSynth = Object.getOwnPropertyDescriptor(globalThis, 'speechSynthesis');
+  const originalUtterance = Object.getOwnPropertyDescriptor(globalThis, 'SpeechSynthesisUtterance');
+  const synth = new MockSpeechSynthesis();
+  Object.defineProperty(globalThis, 'speechSynthesis', { configurable: true, value: synth });
+  Object.defineProperty(globalThis, 'SpeechSynthesisUtterance', { configurable: true, value: MockUtterance });
+
+  try {
+    const starts: number[] = [];
+    const results: PlaybackResult[] = [];
+    playClips([{ text: 'Godmorgen, hvordan går det?', langTag: 'da-DK' }], {
+      rate: 0.9,
+      voiceTimeoutMs: 500,
+      onStart: (idx) => starts.push(idx),
+      onFinish: (result) => results.push(result),
+    });
+
+    // Initially getVoices() was [], so it must wait instead of failing immediately with no-voice.
+    expect(results).toEqual([]);
+    expect(synth.spoken).toEqual([]);
+
+    // Simulate Chrome populating voices asynchronously and firing voiceschanged.
+    await Bun.sleep(30);
+    synth.voices = [
+      { lang: 'en-US', name: 'English', voiceURI: 'en', default: true, localService: true },
+      { lang: 'da-DK', name: 'Sara', voiceURI: 'da', default: false, localService: true },
+    ];
+    synth.dispatchEvent(new Event('voiceschanged'));
+    await Bun.sleep(10);
+
+    expect(starts).toEqual([0]);
+    expect(results).toEqual(['ended']);
+    expect(synth.spoken).toEqual([{ text: 'Godmorgen, hvordan går det?', lang: 'da-DK', rate: 0.9 }]);
+  } finally {
+    if (originalSynth) Object.defineProperty(globalThis, 'speechSynthesis', originalSynth);
+    else Reflect.deleteProperty(globalThis, 'speechSynthesis');
+    if (originalUtterance) Object.defineProperty(globalThis, 'SpeechSynthesisUtterance', originalUtterance);
+    else Reflect.deleteProperty(globalThis, 'SpeechSynthesisUtterance');
+  }
+});
+
+test('speechSynthesis reports no-voice after timeout when no Danish voice loads and cancels cleanly on stop (QA-11)', async () => {
+  const originalSynth = Object.getOwnPropertyDescriptor(globalThis, 'speechSynthesis');
+  const originalUtterance = Object.getOwnPropertyDescriptor(globalThis, 'SpeechSynthesisUtterance');
+  const synth = new MockSpeechSynthesis();
+  Object.defineProperty(globalThis, 'speechSynthesis', { configurable: true, value: synth });
+  Object.defineProperty(globalThis, 'SpeechSynthesisUtterance', { configurable: true, value: MockUtterance });
+
+  try {
+    const timeoutResults: PlaybackResult[] = [];
+    playClips([{ text: 'Hej', langTag: 'da-DK' }], {
+      voiceTimeoutMs: 40,
+      onFinish: (result) => timeoutResults.push(result),
+    });
+    expect(timeoutResults).toEqual([]);
+    await Bun.sleep(70);
+    expect(timeoutResults).toEqual(['no-voice']);
+
+    // Stopping while waiting for voiceschanged cancels cleanly and prevents later playback.
+    const cancelResults: PlaybackResult[] = [];
+    const controls = playClips([{ text: 'Farvel', langTag: 'da-DK' }], {
+      voiceTimeoutMs: 500,
+      onFinish: (result) => cancelResults.push(result),
+    });
+    controls.stop();
+    synth.voices = [{ lang: 'da-DK', name: 'Sara', voiceURI: 'da', default: false, localService: true }];
+    synth.dispatchEvent(new Event('voiceschanged'));
+    await Bun.sleep(20);
+    expect(cancelResults).toEqual(['stopped']);
+    expect(synth.spoken).toEqual([]);
+  } finally {
+    if (originalSynth) Object.defineProperty(globalThis, 'speechSynthesis', originalSynth);
+    else Reflect.deleteProperty(globalThis, 'speechSynthesis');
+    if (originalUtterance) Object.defineProperty(globalThis, 'SpeechSynthesisUtterance', originalUtterance);
+    else Reflect.deleteProperty(globalThis, 'SpeechSynthesisUtterance');
+  }
+});

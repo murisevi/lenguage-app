@@ -1,20 +1,35 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
+import { z } from 'zod';
 import {
   ImportUrlRequestSchema,
+  LearningEventSchema,
   MAX_MEDIA_BYTES,
   MAX_PULL_EVENTS,
+  MAX_PUSH_EVENTS,
   MediaIdSchema,
   SaveImportedContentRequestSchema,
-  SyncPushRequestSchema,
+  TranslateRequestSchema,
   TutorExplainRequestSchema,
   WritingFeedbackRequestSchema,
   type LanguagePack,
+  type LearningEvent,
+  type SyncPushRejectedEvent,
 } from '@lenguage/core';
 import { danishPack } from '@lenguage/lang-da';
-import { explainInContext, generateWritingFeedback, type AiOptions } from './ai.ts';
+import { explainInContext, generateWritingFeedback, translateSentences, type AiOptions } from './ai.ts';
 import { fetchArticle, ImportUrlError, type FetchArticleOptions } from './importer.ts';
 import type { SyncStore } from './store.ts';
+
+export interface RateLimitOptions {
+  /** Maximum requests allowed within `windowMs` per IP + user (default: env API_RATE_LIMIT_MAX or 30). */
+  maxRequests?: number;
+  /** Sliding window length in ms (default: env API_RATE_LIMIT_WINDOW_MS or 60_000). */
+  windowMs?: number;
+  /** Clock override for deterministic tests. */
+  now?: () => number;
+}
 
 export interface AppOptions {
   store: SyncStore;
@@ -22,28 +37,102 @@ export interface AppOptions {
   packs?: Record<string, LanguagePack>;
   ai?: AiOptions;
   importer?: FetchArticleOptions;
+  rateLimit?: RateLimitOptions;
 }
 
 export const DEFAULT_PACKS: Record<string, LanguagePack> = { [danishPack.id]: danishPack };
 
-export function createApp({ store, authToken, packs = DEFAULT_PACKS, ai, importer }: AppOptions) {
+const DEFAULT_RATE_LIMIT_MAX = 30;
+const DEFAULT_RATE_LIMIT_WINDOW_MS = 60_000;
+
+const RATE_LIMITED_PREFIXES = [
+  '/api/feedback',
+  '/api/ai/feedback',
+  '/api/tutor',
+  '/api/import',
+  '/api/translate',
+] as const;
+
+const RawSyncPushRequestSchema = z.object({
+  events: z.array(z.unknown()).max(MAX_PUSH_EVENTS),
+});
+
+/**
+ * Constant-time token comparison using SHA-256 digests so mismatched lengths never throw or leak length via timing.
+ */
+export function timingSafeTokenEqual(provided: string, expected: string): boolean {
+  const a = createHash('sha256').update(provided, 'utf8').digest();
+  const b = createHash('sha256').update(expected, 'utf8').digest();
+  return timingSafeEqual(a, b);
+}
+
+export function hasConfiguredAiKey(env: Record<string, string | undefined>): boolean {
+  return Boolean(env.ANTHROPIC_API_KEY?.trim() || env.GEMINI_API_KEY?.trim() || env.OPENAI_API_KEY?.trim());
+}
+
+/**
+ * Startup guard: refuses to expose paid AI keys without Bearer authentication unless explicitly opted in
+ * for trusted local-only development via `ALLOW_UNAUTHENTICATED_AI=1`.
+ */
+export function assertSafeServerConfig(env: Record<string, string | undefined> = process.env): void {
+  if (hasConfiguredAiKey(env) && !env.API_AUTH_TOKEN?.trim() && env.ALLOW_UNAUTHENTICATED_AI !== '1') {
+    throw new Error(
+      'Refusing to start: an AI provider key is configured without API_AUTH_TOKEN. ' +
+      'Set API_AUTH_TOKEN to protect AI endpoints, or set ALLOW_UNAUTHENTICATED_AI=1 for trusted local-only use.'
+    );
+  }
+}
+
+function formatZodIssues(error: z.ZodError): string {
+  const formatted = error.issues
+    .map((issue) => (issue.path.length ? `${issue.path.join('.')}: ${issue.message}` : issue.message))
+    .join('; ');
+  return formatted.length > 500 ? `${formatted.slice(0, 499)}…` : formatted;
+}
+
+function extractRawEventId(raw: unknown): string {
+  if (raw && typeof raw === 'object' && 'eventId' in raw) {
+    const id = (raw as { eventId?: unknown }).eventId;
+    if (typeof id === 'string' && id.length > 0) return id;
+  }
+  return 'unknown';
+}
+
+function isRateLimitedPath(path: string): boolean {
+  return RATE_LIMITED_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
+}
+
+function parsePositiveInt(raw: string | undefined, fallback: number): number {
+  if (!raw) return fallback;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
+}
+
+export function createApp({ store, authToken, packs = DEFAULT_PACKS, ai, importer, rateLimit }: AppOptions) {
   const app = new Hono();
+
+  const maxRequests =
+    rateLimit?.maxRequests ?? parsePositiveInt(process.env.API_RATE_LIMIT_MAX, DEFAULT_RATE_LIMIT_MAX);
+  const windowMs =
+    rateLimit?.windowMs ?? parsePositiveInt(process.env.API_RATE_LIMIT_WINDOW_MS, DEFAULT_RATE_LIMIT_WINDOW_MS);
+  const clock = rateLimit?.now ?? Date.now;
+  const rateBuckets = new Map<string, number[]>();
 
   app.use(
     '/api/*',
     cors({
       origin: '*',
       allowHeaders: ['Content-Type', 'Authorization', 'X-User-Id'],
-      allowMethods: ['GET', 'POST', 'PUT', 'OPTIONS'],
+      allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
     })
   );
 
   // Optional personal bearer-token protection (disabled when API_AUTH_TOKEN is unset in local dev)
   app.use('/api/*', async (c, next) => {
-    if (c.req.path === '/api/health') return next();
+    if (c.req.path === '/api/health' || c.req.method === 'OPTIONS') return next();
     if (authToken) {
-      const header = c.req.header('Authorization');
-      if (header !== `Bearer ${authToken}`) {
+      const header = c.req.header('Authorization') ?? '';
+      if (!timingSafeTokenEqual(header, `Bearer ${authToken}`)) {
         return c.json({ error: 'Unauthorized' }, 401);
       }
     }
@@ -51,7 +140,41 @@ export function createApp({ store, authToken, packs = DEFAULT_PACKS, ai, importe
   });
 
   const resolveUserId = (c: Context) => c.req.header('X-User-Id')?.trim() || 'personal-default';
+  const resolveClientIp = (c: Context) =>
+    c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ||
+    c.req.header('x-real-ip')?.trim() ||
+    'local';
   const readJson = (c: Context) => c.req.json().catch(() => null);
+
+  // Per-IP/user sliding-window rate limiter on AI, tutor, translation and URL import routes.
+  app.use('/api/*', async (c, next) => {
+    if (c.req.method === 'OPTIONS' || !isRateLimitedPath(c.req.path)) return next();
+    if (!Number.isFinite(maxRequests) || maxRequests <= 0) return next();
+
+    const now = clock();
+    const cutoff = now - windowMs;
+    const key = `${resolveClientIp(c)}::${resolveUserId(c)}`;
+    const recent = (rateBuckets.get(key) ?? []).filter((ts) => ts > cutoff);
+
+    if (recent.length >= maxRequests) {
+      rateBuckets.set(key, recent);
+      const retryAfterSec = Math.max(1, Math.ceil((recent[0]! + windowMs - now) / 1000));
+      c.header('Retry-After', String(retryAfterSec));
+      return c.json({ error: 'Demasiadas solicitudes. Espera un momento antes de volver a intentarlo.' }, 429);
+    }
+
+    recent.push(now);
+    rateBuckets.set(key, recent);
+
+    if (rateBuckets.size > 1000) {
+      for (const [bucketKey, timestamps] of rateBuckets) {
+        const last = timestamps[timestamps.length - 1];
+        if (last === undefined || last <= cutoff) rateBuckets.delete(bucketKey);
+      }
+    }
+
+    return next();
+  });
 
   app.get('/api/health', (c) =>
     c.json({
@@ -62,12 +185,33 @@ export function createApp({ store, authToken, packs = DEFAULT_PACKS, ai, importe
   );
 
   app.post('/api/sync/push', async (c) => {
-    const parsed = SyncPushRequestSchema.safeParse(await readJson(c));
-    if (!parsed.success) {
-      return c.json({ error: 'Invalid event payload', details: parsed.error.flatten() }, 400);
+    const envelope = RawSyncPushRequestSchema.safeParse(await readJson(c));
+    if (!envelope.success) {
+      return c.json({ error: 'Invalid event payload', details: envelope.error.flatten() }, 400);
     }
-    const result = await store.pushEvents(resolveUserId(c), parsed.data.events);
-    return c.json(result);
+
+    const validEvents: LearningEvent[] = [];
+    const rejected: SyncPushRejectedEvent[] = [];
+
+    for (const raw of envelope.data.events) {
+      const parsed = LearningEventSchema.safeParse(raw);
+      if (parsed.success) {
+        validEvents.push(parsed.data);
+      } else {
+        rejected.push({
+          eventId: extractRawEventId(raw),
+          reason: formatZodIssues(parsed.error),
+        });
+      }
+    }
+
+    const result = await store.pushEvents(resolveUserId(c), validEvents);
+    return c.json({
+      accepted: result.accepted,
+      duplicates: result.duplicates,
+      latestSeq: result.latestSeq,
+      rejected,
+    });
   });
 
   app.get('/api/sync/pull', async (c) => {
@@ -77,20 +221,40 @@ export function createApp({ store, authToken, packs = DEFAULT_PACKS, ai, importe
     return c.json(await store.pullEvents(resolveUserId(c), languageId, afterSeq, limit));
   });
 
-  app.get('/api/content/imported', async (c) => {
+  const handleListImportedContents = async (c: Context) => {
     const languageId = c.req.query('languageId') ?? 'da-DK';
     const items = await store.listImportedContents(resolveUserId(c), languageId);
     return c.json({ items });
-  });
+  };
+  app.get('/api/content/imported', handleListImportedContents);
+  app.get('/api/contents', handleListImportedContents);
 
-  app.post('/api/content/imported', async (c) => {
+  const handleSaveImportedContent = async (c: Context) => {
     const parsed = SaveImportedContentRequestSchema.safeParse(await readJson(c));
     if (!parsed.success) {
       return c.json({ error: 'Invalid content item', details: parsed.error.flatten() }, 400);
     }
     await store.saveImportedContent(resolveUserId(c), parsed.data.content);
     return c.json({ ok: true, id: parsed.data.content.id });
-  });
+  };
+  app.post('/api/content/imported', handleSaveImportedContent);
+  app.put('/api/content/imported', handleSaveImportedContent);
+  app.put('/api/contents', handleSaveImportedContent);
+
+  const handleDeleteImportedContent = async (c: Context) => {
+    const contentId = c.req.param('contentId')?.trim() ?? '';
+    if (!contentId || contentId.length > 120) {
+      return c.json({ error: 'Invalid content id' }, 400);
+    }
+    const userId = resolveUserId(c);
+    const result = await store.deleteImportedContent(userId, contentId);
+    if (result.deleted && result.audioMediaId) {
+      await store.deleteMediaIfUnreferenced(userId, result.audioMediaId);
+    }
+    return c.json({ deleted: result.deleted });
+  };
+  app.delete('/api/contents/:contentId', handleDeleteImportedContent);
+  app.delete('/api/content/imported/:contentId', handleDeleteImportedContent);
 
   app.post('/api/import/url', async (c) => {
     const parsed = ImportUrlRequestSchema.safeParse(await readJson(c));
@@ -145,6 +309,18 @@ export function createApp({ store, authToken, packs = DEFAULT_PACKS, ai, importe
       return c.json({ error: 'Invalid tutor request', details: parsed.error.flatten() }, 400);
     }
     return c.json(await explainInContext(parsed.data, packs[parsed.data.languageId], ai));
+  });
+
+  app.post('/api/translate', async (c) => {
+    const parsed = TranslateRequestSchema.safeParse(await readJson(c));
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid translate request', details: parsed.error.flatten() }, 400);
+    }
+    const translated = await translateSentences(parsed.data, packs[parsed.data.languageId], ai);
+    if (!translated) {
+      return c.json({ error: 'No hay un proveedor de IA configurado para traducir.' }, 503);
+    }
+    return c.json(translated);
   });
 
   return app;

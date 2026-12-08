@@ -6,6 +6,7 @@ import {
   and,
   asc,
   createPostgresDb,
+  desc,
   eq,
   gt,
   importedContents,
@@ -38,8 +39,11 @@ export interface SyncStore {
   listImportedContents(userId: string, languageId: string): Promise<ContentItem[]>;
   /** Keeps the copy with the newest `updatedAt`; another user's item with the same id is never replaced. */
   saveImportedContent(userId: string, content: ContentItem): Promise<void>;
+  deleteImportedContent(userId: string, contentId: string): Promise<{ deleted: boolean; audioMediaId?: string }>;
   saveMedia(userId: string, id: string, media: StoredMedia): Promise<void>;
   getMedia(userId: string, id: string): Promise<StoredMedia | undefined>;
+  /** Deletes a stored media file for `userId` only if no remaining imported content of that user references it. */
+  deleteMediaIfUnreferenced(userId: string, id: string): Promise<boolean>;
 }
 
 function pageResult(events: LearningEvent[], limit: number, afterSeq: number, newestInScope: number): PullResult {
@@ -180,7 +184,7 @@ export class SqliteSyncStore implements SyncStore {
       .prepare(
         `SELECT content_json FROM imported_contents
          WHERE user_id = ? AND language_id = ?
-         ORDER BY created_at DESC`
+         ORDER BY COALESCE(json_extract(content_json, '$.updatedAt'), created_at) DESC, created_at DESC`
       )
       .all(userId, languageId) as { content_json: string }[];
 
@@ -207,6 +211,29 @@ export class SqliteSyncStore implements SyncStore {
       );
   }
 
+  async deleteImportedContent(userId: string, contentId: string): Promise<{ deleted: boolean; audioMediaId?: string }> {
+    const tx = this.db.transaction(() => {
+      const existing = this.db
+        .prepare('SELECT content_json FROM imported_contents WHERE id = ? AND user_id = ?')
+        .get(contentId, userId) as { content_json: string } | null;
+      if (!existing) return { deleted: false };
+      let audioMediaId: string | undefined;
+      try {
+        const parsed = JSON.parse(existing.content_json) as { audioMediaId?: unknown };
+        if (typeof parsed.audioMediaId === 'string' && parsed.audioMediaId.length > 0) {
+          audioMediaId = parsed.audioMediaId;
+        }
+      } catch {
+        // Ignore malformed JSON while still deleting the row.
+      }
+      const res = this.db
+        .prepare('DELETE FROM imported_contents WHERE id = ? AND user_id = ?')
+        .run(contentId, userId);
+      return res.changes > 0 ? { deleted: true, audioMediaId } : { deleted: false };
+    });
+    return tx();
+  }
+
   async saveMedia(userId: string, id: string, media: StoredMedia): Promise<void> {
     this.db
       .prepare(
@@ -221,6 +248,24 @@ export class SqliteSyncStore implements SyncStore {
       .prepare('SELECT mime_type, bytes FROM media_files WHERE user_id = ? AND id = ?')
       .get(userId, id) as { mime_type: string; bytes: Uint8Array } | null;
     return row ? { mimeType: row.mime_type, bytes: new Uint8Array(row.bytes) } : undefined;
+  }
+
+  async deleteMediaIfUnreferenced(userId: string, id: string): Promise<boolean> {
+    const tx = this.db.transaction(() => {
+      const ref = this.db
+        .prepare(
+          `SELECT 1 FROM imported_contents
+           WHERE user_id = ? AND json_extract(content_json, '$.audioMediaId') = ?
+           LIMIT 1`
+        )
+        .get(userId, id);
+      if (ref) return false;
+      const res = this.db
+        .prepare('DELETE FROM media_files WHERE user_id = ? AND id = ?')
+        .run(userId, id);
+      return res.changes > 0;
+    });
+    return tx();
   }
 }
 
@@ -309,6 +354,12 @@ export class PostgresSyncStore implements SyncStore {
       .from(importedContents)
       .where(
         and(eq(importedContents.userId, userId), eq(importedContents.languageId, languageId))
+      )
+      .orderBy(
+        desc(
+          sql`coalesce(${importedContents.contentJson}->>'updatedAt', to_char(${importedContents.createdAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))`
+        ),
+        desc(importedContents.createdAt)
       );
     return rows.map((r) => r.contentJson as ContentItem);
   }
@@ -332,6 +383,20 @@ export class PostgresSyncStore implements SyncStore {
       });
   }
 
+  async deleteImportedContent(userId: string, contentId: string): Promise<{ deleted: boolean; audioMediaId?: string }> {
+    const [removed] = await this.db
+      .delete(importedContents)
+      .where(and(eq(importedContents.id, contentId), eq(importedContents.userId, userId)))
+      .returning({ contentJson: importedContents.contentJson });
+    if (!removed) return { deleted: false };
+    const parsed = removed.contentJson as { audioMediaId?: unknown } | null;
+    const audioMediaId =
+      parsed && typeof parsed.audioMediaId === 'string' && parsed.audioMediaId.length > 0
+        ? parsed.audioMediaId
+        : undefined;
+    return { deleted: true, audioMediaId };
+  }
+
   async saveMedia(userId: string, id: string, media: StoredMedia): Promise<void> {
     await this.db
       .insert(mediaFiles)
@@ -348,6 +413,20 @@ export class PostgresSyncStore implements SyncStore {
       .from(mediaFiles)
       .where(and(eq(mediaFiles.userId, userId), eq(mediaFiles.id, id)));
     return row ? { mimeType: row.mimeType, bytes: row.bytes } : undefined;
+  }
+
+  async deleteMediaIfUnreferenced(userId: string, id: string): Promise<boolean> {
+    const [ref] = await this.db
+      .select({ id: importedContents.id })
+      .from(importedContents)
+      .where(and(eq(importedContents.userId, userId), sql`${importedContents.contentJson}->>'audioMediaId' = ${id}`))
+      .limit(1);
+    if (ref) return false;
+    const deleted = await this.db
+      .delete(mediaFiles)
+      .where(and(eq(mediaFiles.userId, userId), eq(mediaFiles.id, id)))
+      .returning({ id: mediaFiles.id });
+    return deleted.length > 0;
   }
 }
 

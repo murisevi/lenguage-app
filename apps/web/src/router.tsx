@@ -2,6 +2,7 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  Link,
   Outlet,
 } from '@tanstack/react-router';
 import { AppShell } from './components/Layout.tsx';
@@ -12,12 +13,31 @@ import { ReaderPage } from './pages/ReaderPage.tsx';
 import { SessionPage } from './pages/SessionPage.tsx';
 import { TodayPage } from './pages/TodayPage.tsx';
 
+function NotFoundPage() {
+  return (
+    <section className="mx-auto my-10 flex max-w-md flex-col items-center gap-4 rounded-[28px] border-2 border-[var(--ink)] bg-[var(--surface)] p-6 text-center">
+      <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">Error 404</p>
+      <h1 className="font-display text-3xl font-extrabold tracking-tight">Página no encontrada</h1>
+      <p className="text-sm text-[var(--muted)]">
+        La dirección que has abierto no existe o ya no está disponible.
+      </p>
+      <Link
+        to="/"
+        className="inline-flex h-12 items-center justify-center rounded-full bg-[var(--ink)] px-6 text-sm font-bold text-white transition hover:opacity-90"
+      >
+        Volver a Hoy
+      </Link>
+    </section>
+  );
+}
+
 const rootRoute = createRootRoute({
   component: () => (
     <AppShell>
       <Outlet />
     </AppShell>
   ),
+  notFoundComponent: NotFoundPage,
 });
 
 const todayRoute = createRoute({

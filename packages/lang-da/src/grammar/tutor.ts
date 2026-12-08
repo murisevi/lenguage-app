@@ -1,6 +1,7 @@
 import type { ContentToken, ContextExplanation, ContextExplanationInput, KnowledgeNode } from '@lenguage/core';
-import { DANISH_A0_EDGES } from '../seed/a0-pack.ts';
+import { DANISH_A0_EDGES, DANISH_SEED_PROPER_NAMES } from '../seed/a0-pack.ts';
 import { DANISH_NODE_BY_ID, isDanishModal, isDanishVerb, tokenizeDanishSentence } from '../lexicon.ts';
+import { parseDanishNumberWord } from '../numbers/base20.ts';
 import { DANISH_GRAMMAR_NOTES } from './notes.ts';
 
 const SUBJECT_PRONOUNS = new Set(['jeg', 'du', 'han', 'hun', 'vi', 'i', 'de', 'man', 'den', 'det', 'der']);
@@ -143,6 +144,44 @@ function compound(node: KnowledgeNode): Part | undefined {
   };
 }
 
+const PROPER_NAME_BY_LOWER = new Map<string, { name: string; noteEs: string }>(
+  Object.entries(DANISH_SEED_PROPER_NAMES).map(([name, noteEs]) => [name.normalize('NFC').toLowerCase(), { name, noteEs }])
+);
+
+function lookupProperName(surface: string): { name: string; noteEs: string } | undefined {
+  const trimmed = surface.normalize('NFC').trim();
+  const exact = DANISH_SEED_PROPER_NAMES[trimmed];
+  if (exact) return { name: trimmed, noteEs: exact };
+  return PROPER_NAME_BY_LOWER.get(trimmed.toLowerCase());
+}
+
+function writtenNumberPart(surface: string): { part?: Part; glossEs: string } | undefined {
+  const info = parseDanishNumberWord(surface);
+  if (!info) return undefined;
+  if (info.value >= 50) {
+    const hasUnit = info.value % 10 !== 0;
+    return {
+      glossEs: `${info.value} (numeral)`,
+      part: {
+        structure: 'Número en base 20',
+        text: `«${surface}» es el número ${info.value}: ${info.breakdownEs}. En danés, del 50 al 99 las decenas se construyen en base 20 (sistema vigesimal)${hasUnit ? ' y la unidad se dice antes que la decena con «og»' : ''}.`,
+      },
+    };
+  }
+  if (info.value >= 20) {
+    return {
+      glossEs: `${info.value} (numeral)`,
+      part: {
+        structure: 'Número compuesto',
+        text: `«${surface}» es el número ${info.value}: ${info.breakdownEs}.`,
+      },
+    };
+  }
+  return {
+    glossEs: `${info.value} (numeral · ${info.breakdownEs})`,
+  };
+}
+
 /**
  * Offline explanation of why a word or chunk has its form and position in one sentence. It
  * uses the pack lexicon and grammar notes only, so it answers within the A0 material.
@@ -160,6 +199,10 @@ export function explainDanishInContext({ sentence, focus, focusNodeId, translati
   const mwe = node?.kind === 'mwe' ? node : focusToken?.mweIds?.map((id) => DANISH_NODE_BY_ID.get(id)).find(Boolean);
   const isQuestion = /\?\s*$/.test(sentence.trim());
 
+  const shown = focusToken?.surface ?? focus;
+  const properName = !node ? lookupProperName(shown) ?? lookupProperName(focus) : undefined;
+  const numberInfo = writtenNumberPart(shown);
+
   const parts: Part[] = [];
   if (mwe) {
     const reduced = mwe.orthographyHints?.map((hint) => hint.noteEs).join(' ');
@@ -169,6 +212,15 @@ export function explainDanishInContext({ sentence, focus, focusNodeId, translati
       text: `«${mwe.display}» es una expresión fija que significa «${mwe.glossEs}». Se aprende entera, sin traducir palabra por palabra.${
         mwe.id === 'da:mwe:hvad_skulle_det_vaere' ? ' Aquí «skulle» no expresa obligación: es la fórmula cortés del dependiente.' : ''
       }${reduced ? ` ${reduced.charAt(0).toUpperCase()}${reduced.slice(1)}.` : ''}`,
+    });
+  }
+  if (numberInfo?.part) {
+    parts.push(numberInfo.part);
+  }
+  if (properName) {
+    parts.push({
+      structure: 'Nombre propio',
+      text: `«${shown}» es un nombre propio (${properName.noteEs}). Los nombres propios quedan fuera del repaso porque no se traducen ni se flexionan como el léxico común.`,
     });
   }
   if (focusToken && node && node.kind !== 'mwe') {
@@ -186,10 +238,17 @@ export function explainDanishInContext({ sentence, focus, focusNodeId, translati
     parts.push({ structure: 'Partícula', noteId: note.id, text: note.summaryEs });
   }
 
-  const shown = focusToken?.surface ?? focus;
-  const gloss = node && node.kind !== 'mwe'
-    ? `«${shown}»: ${node.glossEs}${node.partOfSpeech ? ` (${node.partOfSpeech})` : ''}.`
-    : node ? '' : `«${shown}» no está en el léxico A0 de Klang. Puedes guardar tu propia glosa desde la ficha.`;
+  let gloss = '';
+  if (node && node.kind !== 'mwe') {
+    gloss = `«${shown}»: ${node.glossEs}${node.partOfSpeech ? ` (${node.partOfSpeech})` : ''}.`;
+  } else if (properName) {
+    gloss = '';
+  } else if (numberInfo) {
+    gloss = `«${shown}»: ${numberInfo.glossEs}.`;
+  } else if (!node) {
+    gloss = `«${shown}» no está en el léxico A0 de Klang. Puedes guardar tu propia glosa desde la ficha.`;
+  }
+
   const context = translationEs ? `En esta frase: «${translationEs}».` : '';
   const selected = parts.slice(0, 2);
   const grammarNoteIds = [...new Set(selected.flatMap((part) => (part.noteId ? [part.noteId] : [])))];

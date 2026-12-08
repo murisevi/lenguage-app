@@ -77,6 +77,27 @@ async function assertPublicUrl(raw: string, lookup: (hostname: string) => Promis
   return url;
 }
 
+/**
+ * Inspects the first ~4 KiB of an HTML document (decoded as latin1 so every byte maps 1:1)
+ * for `<meta charset="...">` or `<meta http-equiv="content-type" content="...charset=...">`.
+ */
+export function detectMetaCharset(bytes: Uint8Array): string | undefined {
+  const head = new TextDecoder('latin1').decode(bytes.subarray(0, 4096));
+  for (const tagMatch of head.matchAll(/<meta\b[^>]*>/gi)) {
+    const attrs = new Map<string, string>();
+    for (const attr of tagMatch[0].matchAll(/([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"'/]+))/g)) {
+      attrs.set(attr[1]!.toLowerCase(), (attr[2] ?? attr[3] ?? attr[4] ?? '').trim());
+    }
+    const direct = attrs.get('charset');
+    if (direct) return direct;
+    if (attrs.get('http-equiv')?.toLowerCase() === 'content-type') {
+      const fromContent = attrs.get('content')?.match(/\bcharset\s*=\s*["']?([\w.-]+)/i)?.[1]?.trim();
+      if (fromContent) return fromContent;
+    }
+  }
+  return undefined;
+}
+
 async function readCapped(res: Response, maxBytes: number): Promise<string> {
   const declared = Number(res.headers.get('content-length') ?? 0);
   if (declared > maxBytes) throw new ImportUrlError('La página es demasiado grande para importarla.', 413);
@@ -100,11 +121,13 @@ async function readCapped(res: Response, maxBytes: number): Promise<string> {
     bytes.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  const charset = res.headers.get('content-type')?.match(/charset=([\w-]+)/i)?.[1] ?? 'utf-8';
+  const contentType = res.headers.get('content-type') ?? '';
+  const headerCharset = contentType.match(/\bcharset\s*=\s*["']?([\w.-]+)/i)?.[1]?.trim();
+  const detectedCharset = headerCharset || (!/text\/plain/i.test(contentType) ? detectMetaCharset(bytes) : undefined) || 'utf-8';
   try {
-    return new TextDecoder(charset).decode(bytes);
+    return new TextDecoder(detectedCharset, { fatal: false }).decode(bytes);
   } catch {
-    return new TextDecoder('utf-8').decode(bytes);
+    return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
   }
 }
 

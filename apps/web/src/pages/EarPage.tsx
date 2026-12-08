@@ -1,4 +1,4 @@
-import { Volume2, X } from 'lucide-react';
+import { Check, Volume2, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { prioritizeContrasts, type LearningEvent, type PhonologicalContrast } from '@lenguage/core';
 import { nextRecordedTrial, recordedTrials } from '../audio/minimalPairs.ts';
@@ -12,6 +12,11 @@ type Trial = ReturnType<typeof recordedTrials>[number];
 type Side = 'A' | 'B';
 const SAMPLE_SIZE = 10;
 const TWO_WEEKS_MS = 14 * 24 * 60 * 60 * 1_000;
+
+const LATENCY_FORMATTER = new Intl.NumberFormat('es-ES', {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
 
 function accuracyWindows(contrast: PhonologicalContrast, events: LearningEvent[]) {
   const clips = new Set(recordedTrials(contrast).map(({ pair, speaker }) => JSON.stringify([pair.id, speaker.id])));
@@ -59,6 +64,10 @@ export function EarPage() {
     audio.play([{ url: current.speaker.urls[side] }], { onEnd: () => setHeardAt(performance.now()) });
   };
 
+  const replayComparisonWord = (current: Trial, side: Side) => {
+    audio.play([{ url: current.speaker.urls[side] }]);
+  };
+
   const start = (contrast: PhonologicalContrast, previous?: Trial) => {
     const next = nextRecordedTrial(recordedTrials(contrast), previous);
     if (!next) return;
@@ -102,6 +111,12 @@ export function EarPage() {
     });
   };
 
+  const expectedText = trial
+    ? target === 'A'
+      ? trial.pair.wordA.text
+      : trial.pair.wordB.text
+    : '';
+
   return (
     <div className="flex flex-col gap-5">
       <header>
@@ -131,22 +146,79 @@ export function EarPage() {
           <div className="grid grid-cols-2 gap-3">
             {(['A', 'B'] as const).map((side) => {
               const word = side === 'A' ? trial.pair.wordA : trial.pair.wordB;
+              const isTarget = side === target;
+              const isWrongChoice = chosen === side && side !== target;
               return (
-                <button key={side} type="button" disabled={chosen !== null || heardAt === null} onClick={() => answer(side)}
-                  className={`flex min-h-24 flex-col items-center justify-center rounded-2xl border-2 border-[var(--ink)] p-3 ${chosen && side === target ? 'bg-[var(--strand-study)]' : 'bg-[var(--bg)]'}`}>
+                <button
+                  key={side}
+                  type="button"
+                  disabled={chosen !== null || heardAt === null}
+                  onClick={() => answer(side)}
+                  className={`flex min-h-24 flex-col items-center justify-center rounded-2xl border-2 p-3 ${
+                    chosen && isTarget
+                      ? 'border-[var(--ink)] bg-[var(--strand-study)]'
+                      : isWrongChoice
+                        ? 'border-dashed border-[var(--strand-output)] bg-[var(--bg)]'
+                        : 'border-[var(--ink)] bg-[var(--bg)]'
+                  }`}
+                >
                   <span lang={pack.id} className="font-display text-2xl font-extrabold">{word.text}</span>
                   <span className="text-xs">{word.glossEs}</span>
+                  {chosen && isTarget && (
+                    <span className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold">
+                      <Check className="h-3.5 w-3.5" /> Correcta
+                    </span>
+                  )}
+                  {isWrongChoice && (
+                    <span className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-[var(--strand-output)]">
+                      <X className="h-3.5 w-3.5" /> Tu elección
+                    </span>
+                  )}
                 </button>
               );
             })}
           </div>
           {chosen && (
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-3">
-              <div role="status">
-                <p className="text-sm font-bold">{chosen === target ? 'Correcto' : `Era «${target === 'A' ? trial.pair.wordA.text : trial.pair.wordB.text}»`}</p>
-                <p className="max-w-prose text-xs text-[var(--muted)]">{trial.contrast.articulationTipEs}</p>
+            <div className="mt-4 flex flex-col gap-3 border-t border-[var(--border)] pt-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div role="status">
+                  <p className="flex items-center gap-1.5 text-sm font-bold">
+                    {chosen === target ? (
+                      <>
+                        <Check className="h-4 w-4 text-[var(--strand-study)]" />
+                        Correcto
+                      </>
+                    ) : (
+                      <>
+                        <X className="h-4 w-4 text-[var(--strand-output)]" />
+                        Era «{expectedText}»
+                      </>
+                    )}
+                  </p>
+                  <p className="mt-0.5 max-w-prose text-xs text-[var(--muted)]">{trial.contrast.articulationTipEs}</p>
+                </div>
+                <button type="button" onClick={advance} className="h-10 rounded-full bg-[var(--ink)] px-5 text-xs font-bold text-white">Siguiente par</button>
               </div>
-              <button type="button" onClick={advance} className="h-10 rounded-full bg-[var(--ink)] px-5 text-xs font-bold text-white">Siguiente par</button>
+
+              {/* QA-31: Replay both words in the minimal pair to compare */}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => replayComparisonWord(trial, 'A')}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--bg)] px-3.5 text-xs font-bold hover:border-[var(--ink)]"
+                >
+                  <Volume2 className="h-3.5 w-3.5" />
+                  Escuchar <span lang={pack.id}>{trial.pair.wordA.text}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => replayComparisonWord(trial, 'B')}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--bg)] px-3.5 text-xs font-bold hover:border-[var(--ink)]"
+                >
+                  <Volume2 className="h-3.5 w-3.5" />
+                  Escuchar <span lang={pack.id}>{trial.pair.wordB.text}</span>
+                </button>
+              </div>
             </div>
           )}
         </section>
@@ -176,7 +248,7 @@ export function EarPage() {
                     </span>
                     {stats && voices > 0 && (
                       <span className="shrink-0 text-right text-xs tabular-nums">
-                        {Math.round(stats.accuracy * 100)} % · {((stats.averageLatencyMs ?? 0) / 1000).toFixed(1)} s
+                        {Math.round(stats.accuracy * 100)} % · {LATENCY_FORMATTER.format((stats.averageLatencyMs ?? 0) / 1000)} s
                       </span>
                     )}
                   </button>

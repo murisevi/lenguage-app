@@ -1,5 +1,6 @@
 import { Link, useRouterState } from '@tanstack/react-router';
 import {
+  AlertTriangle,
   AudioWaveform,
   BarChart3,
   BookOpen,
@@ -10,6 +11,16 @@ import {
 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useLearner } from '../state/LearnerProvider.tsx';
+import type { SyncState } from '../sync/syncEngine.ts';
+
+const SYNC_LABEL: Record<SyncState, string> = {
+  idle: 'Sin cambios pendientes',
+  syncing: 'Sincronizando…',
+  synced: 'Sincronizado',
+  offline: 'Sin conexión',
+  error: 'Error de sincronización',
+  unauthorized: 'Sin autorización',
+};
 
 const NAV_ITEMS = [
   { to: '/', label: 'Hoy', icon: Calendar },
@@ -41,7 +52,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <div>
               <p className="font-display text-2xl font-extrabold tracking-tight">Klang</p>
               <p className="text-xs font-medium text-[var(--muted)]">
-                {pack.nativeName} · {pack.id} · {projection.stage}
+                {pack.nativeName} · {projection.stage}
               </p>
             </div>
             <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border-2 border-[var(--ink)] bg-[var(--strand-fluency)] text-sm font-extrabold">
@@ -78,21 +89,19 @@ export function AppShell({ children }: { children: ReactNode }) {
         <button
           type="button"
           onClick={() => void triggerSync()}
-          className="flex items-center justify-between rounded-2xl border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--muted)] transition hover:border-[var(--ink)] hover:text-[var(--ink)]"
+          className="flex items-center justify-between gap-2 rounded-2xl border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--muted)] transition hover:border-[var(--ink)] hover:text-[var(--ink)]"
         >
-          <span className="flex items-center gap-2">
+          <span className="flex min-w-0 items-center gap-2">
             {syncStatus === 'offline' ? (
-              <CloudOff className="h-4 w-4 text-[var(--strand-output)]" />
+              <CloudOff className="h-4 w-4 flex-none text-[var(--strand-output)]" />
+            ) : syncStatus === 'error' || syncStatus === 'unauthorized' ? (
+              <AlertTriangle className="h-4 w-4 flex-none text-[var(--strand-output)]" />
             ) : syncStatus === 'syncing' ? (
-              <RefreshCw className="h-4 w-4 animate-spin text-[var(--strand-input)]" />
+              <RefreshCw className="h-4 w-4 flex-none animate-spin text-[var(--strand-input)]" />
             ) : (
-              <Cloud className="h-4 w-4 text-[var(--strand-study)]" />
+              <Cloud className="h-4 w-4 flex-none text-[var(--strand-study)]" />
             )}
-            {syncStatus === 'offline'
-              ? 'Modo offline'
-              : syncStatus === 'syncing'
-                ? 'Sincronizando…'
-                : 'Sincronizado'}
+            <span className="truncate">{SYNC_LABEL[syncStatus]}</span>
           </span>
           {pendingSyncCount > 0 && (
             <span className="rounded-full bg-[var(--warm)] px-2 py-0.5 text-[11px] font-bold text-[var(--ink)]">

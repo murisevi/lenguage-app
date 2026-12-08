@@ -23,6 +23,12 @@ for (const node of DANISH_A0_NODES) {
   }
 }
 
+/**
+ * Pronouns told apart only by their capital letter: «I» (vosotros) against the preposition «i»,
+ * and the formal «De» (usted) against «de» (ellos).
+ */
+const CAPITALIZED_PRONOUNS: Record<string, string> = { I: 'da:pron_i', De: 'da:pron_de_formal' };
+
 /** Learner-side node ids for words outside the pack lexicon (imported texts). */
 export const DANISH_RAW_NODE_PREFIX = 'da:raw:';
 
@@ -43,6 +49,13 @@ export function isDanishModal(node: KnowledgeNode | undefined): boolean {
   return node?.partOfSpeech === 'verbo modal';
 }
 
+/** A conjugated verb form of the lexicon (present or past, or any modal form). */
+export function isDanishFiniteVerbForm(surface: string): boolean {
+  const node = lookupDanishWord(surface);
+  if (!isDanishVerb(node)) return false;
+  return isDanishModal(node) || surface.toLowerCase() !== (node.surfaceForms?.[0] ?? '');
+}
+
 export function tokenizeDanishSentence(text: string): ContentToken[] {
   // Split into Danish word spans (including æøåÆØÅ) and punctuation chunks
   const parts = text.normalize('NFC').match(/[\p{L}\p{N}]+|[^\s\p{L}\p{N}]+/gu) ?? [];
@@ -56,12 +69,25 @@ export function tokenizeDanishSentence(text: string): ContentToken[] {
     .map((t, idx) => ({ t, idx }))
     .filter(({ t }) => !t.isPunctuation);
 
+  // «I» and «De» keep their capital inside a sentence; at the start, «I» followed by a verb is the
+  // pronoun («I er velkomne») and otherwise the preposition («I dag…»).
+  wordIndices.forEach(({ t }, position) => {
+    const pronoun = CAPITALIZED_PRONOUNS[t.surface];
+    if (!pronoun) return;
+    const next = wordIndices[position + 1]?.t.surface;
+    if (position > 0 || (t.surface === 'I' && next !== undefined && isDanishFiniteVerbForm(next))) {
+      t.nodeId = pronoun;
+    }
+  });
+
   for (const mwe of mweIndex) {
     const len = mwe.phraseTokens.length;
     for (let i = 0; i <= wordIndices.length - len; i++) {
       let match = true;
       for (let j = 0; j < len; j++) {
-        if (wordIndices[i + j]!.t.surface.toLowerCase() !== mwe.phraseTokens[j]) {
+        const token = wordIndices[i + j]!.t;
+        // A capitalized pronoun never starts or continues a chunk of the lowercase word.
+        if (token.surface.toLowerCase() !== mwe.phraseTokens[j] || Object.values(CAPITALIZED_PRONOUNS).includes(token.nodeId ?? '')) {
           match = false;
           break;
         }

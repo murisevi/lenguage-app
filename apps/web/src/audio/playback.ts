@@ -9,11 +9,85 @@ export interface PlaybackControls {
   setRate: (rate: number) => void;
 }
 
+export const DEFAULT_VOICE_LOAD_TIMEOUT_MS = 1500;
+
 let player: HTMLAudioElement | undefined;
 let stopCurrent: (() => void) | undefined;
 
 export function stopPlayback(): void {
   stopCurrent?.();
+}
+
+export function findVoiceForLocale(
+  voices: readonly SpeechSynthesisVoice[],
+  langTag: string
+): SpeechSynthesisVoice | undefined {
+  const locale = langTag.toLowerCase();
+  const primary = locale.split('-')[0];
+  return (
+    voices.find((v) => v.lang.toLowerCase() === locale) ??
+    voices.find((v) => v.lang.toLowerCase().split('-')[0] === primary)
+  );
+}
+
+/**
+ * Resolves a matching SpeechSynthesis voice, waiting for `voiceschanged` (up to `timeoutMs`)
+ * when the browser initially returns an empty voice list (Chrome first-play behavior, QA-11).
+ */
+export function resolveSpeechVoice(
+  synth: SpeechSynthesis | undefined,
+  langTag: string,
+  timeoutMs = DEFAULT_VOICE_LOAD_TIMEOUT_MS,
+  signal?: AbortSignal
+): Promise<SpeechSynthesisVoice | undefined> {
+  if (!synth || signal?.aborted) return Promise.resolve(undefined);
+  const immediate = synth.getVoices();
+  if (immediate.length > 0) {
+    return Promise.resolve(findVoiceForLocale(immediate, langTag));
+  }
+
+  return new Promise<SpeechSynthesisVoice | undefined>((resolve) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const done = (voice: SpeechSynthesisVoice | undefined) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      if (typeof synth.removeEventListener === 'function') {
+        synth.removeEventListener('voiceschanged', onVoicesChanged);
+      } else if (synth.onvoiceschanged === onVoicesChanged) {
+        synth.onvoiceschanged = null;
+      }
+      signal?.removeEventListener('abort', onAbort);
+      resolve(voice);
+    };
+
+    const onAbort = () => done(undefined);
+    const onVoicesChanged = () => {
+      const voices = synth.getVoices();
+      if (voices.length > 0) {
+        done(findVoiceForLocale(voices, langTag));
+      }
+    };
+
+    signal?.addEventListener('abort', onAbort, { once: true });
+    if (typeof synth.addEventListener === 'function') {
+      synth.addEventListener('voiceschanged', onVoicesChanged);
+    } else {
+      synth.onvoiceschanged = onVoicesChanged;
+    }
+
+    const afterAttach = synth.getVoices();
+    if (afterAttach.length > 0) {
+      done(findVoiceForLocale(afterAttach, langTag));
+      return;
+    }
+
+    timer = setTimeout(() => {
+      done(findVoiceForLocale(synth.getVoices(), langTag));
+    }, timeoutMs);
+  });
 }
 
 export function sentenceClip(sentence: ContentSentence, langTag: string, preferSlowRecording = false): AudioClip {
@@ -41,9 +115,10 @@ export function contentSentenceClip(
 
 export function playClips(
   clips: readonly AudioClip[],
-  { rate = 1, loop = false, onStart, onFinish }: {
+  { rate = 1, loop = false, voiceTimeoutMs = DEFAULT_VOICE_LOAD_TIMEOUT_MS, onStart, onFinish }: {
     rate?: number;
     loop?: boolean;
+    voiceTimeoutMs?: number;
     onStart?: (index: number) => void;
     onFinish: (result: PlaybackResult) => void;
   }
@@ -133,34 +208,55 @@ export function playClips(
       return;
     }
 
-    const synth = window.speechSynthesis;
-    const locale = clip.langTag.toLowerCase();
-    const voices = synth?.getVoices() ?? [];
-    const voice = voices.find((v) => v.lang.toLowerCase() === locale)
-      ?? voices.find((v) => v.lang.toLowerCase().split('-')[0] === locale.split('-')[0]);
-    if (!voice) {
+    const synth = typeof window !== 'undefined' ? window.speechSynthesis : globalThis.speechSynthesis;
+    if (!synth || typeof SpeechSynthesisUtterance === 'undefined') {
       finish('no-voice');
       return;
     }
 
-    const utterance = new SpeechSynthesisUtterance(clip.text);
-    utterance.lang = voice.lang;
-    utterance.voice = voice;
-    // Set the rate before speak() because changing a running utterance is browser dependent.
-    utterance.rate = rate;
+    const speakWithVoice = (voice: SpeechSynthesisVoice | undefined) => {
+      if (stopCurrent !== stop) return;
+      if (!voice) {
+        finish('no-voice');
+        return;
+      }
+
+      const utterance = new SpeechSynthesisUtterance(clip.text);
+      utterance.lang = voice.lang;
+      utterance.voice = voice;
+      // Set the rate before speak() because changing a running utterance is browser dependent.
+      utterance.rate = rate;
+      releaseClip = () => {
+        utterance.onend = null;
+        utterance.onerror = null;
+        utterance.onstart = null;
+        synth.cancel();
+      };
+      utterance.onstart = () => onStart?.(index);
+      utterance.onerror = () => finish('error');
+      utterance.onend = () => {
+        releaseClip = undefined;
+        play(index + 1);
+      };
+      synth.speak(utterance);
+    };
+
+    const immediateVoices = synth.getVoices();
+    if (immediateVoices.length > 0) {
+      speakWithVoice(findVoiceForLocale(immediateVoices, clip.langTag));
+      return;
+    }
+
+    // Chrome populates voices asynchronously and fires `voiceschanged` after the first getVoices() call.
+    const controller = new AbortController();
     releaseClip = () => {
-      utterance.onend = null;
-      utterance.onerror = null;
-      utterance.onstart = null;
+      controller.abort();
       synth.cancel();
     };
-    utterance.onstart = () => onStart?.(index);
-    utterance.onerror = () => finish('error');
-    utterance.onend = () => {
-      releaseClip = undefined;
-      play(index + 1);
-    };
-    synth.speak(utterance);
+    void resolveSpeechVoice(synth, clip.langTag, voiceTimeoutMs, controller.signal).then((voice) => {
+      if (controller.signal.aborted || stopCurrent !== stop) return;
+      speakWithVoice(voice);
+    });
   }
 
   play(0);

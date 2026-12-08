@@ -77,7 +77,7 @@ export function tokenizeImportedSentences(sentences: readonly string[]): Content
   const capitalizedInside = new Set<string>();
   for (const tokens of tokenized) {
     for (const token of wordTokens(tokens).slice(1)) {
-      if (/^\p{Lu}/u.test(token.surface)) capitalizedInside.add(token.surface);
+      if (!token.nodeId && /^\p{Lu}/u.test(token.surface)) capitalizedInside.add(token.surface);
     }
   }
 
@@ -87,10 +87,12 @@ export function tokenizeImportedSentences(sentences: readonly string[]): Content
       if (token.nodeId) return;
       const isFigure = /\p{N}/u.test(token.surface);
       const isAcronym = token.surface.length > 1 && token.surface === token.surface.toUpperCase() && /\p{L}/u.test(token.surface);
-      // Danish capitalises only names, so a capital word inside a sentence, or a sentence-initial
-      // one followed by another capitalised word («Mette Frederiksen»), is taken as a name.
-      const nextIsCapitalized = /^\p{Lu}/u.test(words[position + 1]?.surface ?? '');
-      const isName = /^\p{Lu}/u.test(token.surface) && (position > 0 || nextIsCapitalized || capitalizedInside.has(token.surface));
+      // Danish capitalises only names and the pronouns «I» / «De» (already matched as lexicon nodes).
+      // A capital word inside a sentence, or a sentence-initial unknown word followed by another
+      // unknown capitalised word («Mette Frederiksen»), is taken as a name.
+      const nextWord = words[position + 1];
+      const nextIsCapitalizedName = Boolean(nextWord && !nextWord.nodeId && /^\p{Lu}/u.test(nextWord.surface));
+      const isName = /^\p{Lu}/u.test(token.surface) && (position > 0 || nextIsCapitalizedName || capitalizedInside.has(token.surface));
       if (isFigure || isAcronym || isName) {
         token.isNonLexical = true;
       } else {

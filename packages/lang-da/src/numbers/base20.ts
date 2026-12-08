@@ -95,3 +95,12 @@ export function generateNumberDrillBatch(
   }
   return [...chosen].map(toDanishNumber);
 }
+
+const NUMBER_BY_WORD = new Map<string, DanishNumberItem>(
+  Array.from({ length: 100 }, (_, n) => toDanishNumber(n)).map((item) => [item.word, item])
+);
+
+/** Recognizes a written Danish cardinal number from 0 to 99 (e.g. «tooghalvtreds» → 52). */
+export function parseDanishNumberWord(word: string): DanishNumberItem | undefined {
+  return NUMBER_BY_WORD.get(word.normalize('NFC').trim().toLowerCase());
+}

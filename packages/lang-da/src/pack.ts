@@ -14,7 +14,7 @@ import { reviewDanishWriting } from './production/review.ts';
 import { DANISH_CONTRASTS } from './phonology/contrasts.ts';
 import { buildDanishDictation } from './phonology/dictation.ts';
 import { DANISH_NUMBER_MODES } from './numbers/listening.ts';
-import { DANISH_A0_EDGES, DANISH_A0_NODES, RAW_DANISH_A0_DIALOGUES } from './seed/a0-pack.ts';
+import { DANISH_A0_EDGES, DANISH_A0_NODES, DANISH_SEED_PROPER_NAMES, RAW_DANISH_A0_DIALOGUES } from './seed/a0-pack.ts';
 import { danishA0AudioUrl, danishNodeAudio } from './seed/audio.ts';
 
 export { tokenizeDanishSentence };
@@ -37,7 +37,10 @@ function buildSeedContents(): ContentItem[] {
       translationEs: s.translationEs,
       audioUrl: danishA0AudioUrl(`${raw.id}-s${idx + 1}`),
       slowAudioUrl: danishA0AudioUrl(`${raw.id}-s${idx + 1}-careful`),
-      tokens: tokenizeDanishSentence(s.text),
+      // Names keep no node: they are shown as names and left out of coverage.
+      tokens: tokenizeDanishSentence(s.text).map((token) =>
+        !token.nodeId && !token.isPunctuation && DANISH_SEED_PROPER_NAMES[token.surface] ? { ...token, isNonLexical: true } : token
+      ),
     })),
   }));
 }
@@ -98,6 +101,7 @@ export const danishPack: LanguagePack = {
   edges: DANISH_A0_EDGES,
   grammarNotes: DANISH_GRAMMAR_NOTES,
   contrasts: DANISH_CONTRASTS,
+  properNames: DANISH_SEED_PROPER_NAMES,
   seedContents,
   listeningLab: {
     dictation: buildDanishDictation(seedContents),
@@ -136,10 +140,11 @@ export const danishPack: LanguagePack = {
 
   normalizeAnswer(input: string): string {
     return input
-      .trim()
+      .normalize('NFC')
       .toLowerCase()
-      .replace(/[.,!?¿¡"«»]/g, '')
-      .replace(/\s+/g, ' ');
+      .replace(/\.{3}|[….,!?¿¡"«»“”'’:;]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
   },
 
   checkTypedAnswer(input: string, expected: string): AnswerCheckResult {

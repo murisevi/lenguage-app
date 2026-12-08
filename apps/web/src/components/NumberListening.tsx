@@ -1,10 +1,14 @@
 import { Hash, Volume2 } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { NumberListeningMode } from '@lenguage/core';
 import { useAudioPlayback } from '../audio/speechEngine.ts';
+import { useLearner } from '../state/LearnerProvider.tsx';
 import { PlaybackSpeedControl } from './PlaybackSpeedControl.tsx';
 
+const MAX_ATTEMPT_MS = 300_000;
+
 export function NumberListening({ modes, languageId }: { modes: NumberListeningMode[]; languageId: string }) {
+  const { recordNumberDrillAttempt } = useLearner();
   const audio = useAudioPlayback();
   const [mode, setMode] = useState(() => modes[0]!);
   const [item, setItem] = useState(() => mode.generate());
@@ -12,6 +16,7 @@ export function NumberListening({ modes, languageId }: { modes: NumberListeningM
   const [heard, setHeard] = useState(false);
   const [result, setResult] = useState<boolean | null>(null);
   const [score, setScore] = useState({ right: 0, total: 0 });
+  const startedAtRef = useRef<number | null>(null);
 
   const next = (option: NumberListeningMode) => {
     audio.stop();
@@ -20,6 +25,7 @@ export function NumberListening({ modes, languageId }: { modes: NumberListeningM
     setInput('');
     setHeard(false);
     setResult(null);
+    startedAtRef.current = null;
   };
 
   return (
@@ -51,6 +57,9 @@ export function NumberListening({ modes, languageId }: { modes: NumberListeningM
           type="button" aria-label="Escuchar número"
           className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-[var(--ink)] bg-[var(--strand-fluency)]"
           onClick={() => {
+            if (startedAtRef.current === null) {
+              startedAtRef.current = performance.now();
+            }
             setHeard(false);
             audio.play(item.audioUrls.map((url) => ({ url })), { onEnd: () => setHeard(true) });
           }}
@@ -64,8 +73,13 @@ export function NumberListening({ modes, languageId }: { modes: NumberListeningM
         event.preventDefault();
         if (!heard || result !== null || !input.trim()) return;
         const correct = item.accepts(input);
+        const durationMs =
+          startedAtRef.current !== null
+            ? Math.min(MAX_ATTEMPT_MS, Math.max(0, Math.round(performance.now() - startedAtRef.current)))
+            : 0;
         setResult(correct);
         setScore((previous) => ({ right: previous.right + Number(correct), total: previous.total + 1 }));
+        void recordNumberDrillAttempt({ modeId: mode.id, correct, durationMs });
       }}>
         <input
           type="text" inputMode={mode.inputMode} aria-label="Respuesta en cifras" placeholder={`Ej. ${mode.example}`}

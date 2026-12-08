@@ -12,6 +12,14 @@ const FRONTED = [
   'nogle gange', 'til sidst', 'på lørdag', 'nu', 'her', 'så', 'derfor', 'desværre', 'måske',
   'bagefter', 'først', 'senere', 'tit', 'ofte', 'altid', 'heldigvis', 'normalt',
 ];
+
+/** Interrogative words/phrases that open a wh-question and require V2 inversion in main clauses. */
+const INTERROGATIVES = [
+  'hvor lang tid', 'hvor mange', 'hvor meget',
+  'hvornår', 'hvorfor', 'hvordan', 'hvilken', 'hvilket', 'hvilke',
+  'hvad', 'hvor', 'hvem',
+];
+
 const SUBJECTS = 'jeg|du|han|hun|vi|de|man|den|det';
 const MID_ADVERBS = 'ikke|også|altid|aldrig|gerne|bare|lige|nok|stadig|allerede|tit|ofte';
 const NOT_A_VERB = new Set(['og', 'men', 'eller', 'at', 'som', 'der', 'i', 'på', 'til', 'med', 'fra', 'en', 'et']);
@@ -41,6 +49,25 @@ function fixV2(text: string, issues: WritingIssue[]): string {
       original: `${front} ${subject}${adverb ? ` ${adverb}` : ''} ${verb}`,
       correction: fixed,
       noteEs: `Regla V2: si la frase empieza por «${front}», el verbo conjugado («${verb}») va en segunda posición, antes del sujeto («${subject.toLowerCase()}»).`,
+    });
+    return `${start}${fixed}`;
+  });
+}
+
+function fixQuestionV2(text: string, issues: WritingIssue[]): string {
+  const interrogatives = INTERROGATIVES.map((phrase) => escapeRegExp(phrase).replace(/ /g, '\\s+')).join('|');
+  const pattern = new RegExp(
+    `(^|[.!?]\\s+)(${interrogatives})\\s+(${SUBJECTS})(?:\\s+(${MID_ADVERBS}))?\\s+([${L}]+)${after}`,
+    'giu'
+  );
+  return text.replace(pattern, (whole, start: string, questionWord: string, subject: string, adverb: string | undefined, verb: string) => {
+    if (NOT_A_VERB.has(verb.toLowerCase())) return whole;
+    const fixed = `${questionWord} ${verb} ${subject.toLowerCase()}${adverb ? ` ${adverb}` : ''}`;
+    issues.push({
+      kind: 'word_order',
+      original: `${questionWord} ${subject}${adverb ? ` ${adverb}` : ''} ${verb}`,
+      correction: fixed,
+      noteEs: `Pregunta con «${questionWord}»: el verbo conjugado («${verb}») va en segunda posición, antes del sujeto («${subject.toLowerCase()}»).`,
     });
     return `${start}${fixed}`;
   });
@@ -115,6 +142,32 @@ const NOTE_BY_ISSUE: Partial<Record<WritingIssue['kind'], string>> = {
   inflection: 'da-gram-present',
 };
 
+const ISSUE_KIND_LABEL_ES: Record<WritingIssue['kind'], string> = {
+  word_order: 'orden de palabras (V2)',
+  gender: 'género (en/et)',
+  inflection: 'presente verbal',
+  spelling: 'ortografía',
+  vocabulary: 'vocabulario',
+  naturalness: 'naturalidad',
+  other: 'ajuste general',
+};
+
+function joinSpanishList(items: readonly string[]): string {
+  if (items.length <= 1) return items[0] ?? '';
+  if (items.length === 2) return `${items[0]} y ${items[1]}`;
+  return `${items.slice(0, -1).join(', ')} y ${items[items.length - 1]}`;
+}
+
+function buildSummaryExplanation(issues: readonly WritingIssue[], tips: readonly string[]): string {
+  const base =
+    issues.length === 0
+      ? 'No se encontraron errores en las reglas revisadas (orden V2, género en/et, presente y grafía æ/ø/å). La revisión local solo cubre esas reglas.'
+      : issues.length === 1
+        ? `Se detectó 1 ajuste de ${ISSUE_KIND_LABEL_ES[issues[0]!.kind]}. Revisa el detalle debajo.`
+        : `Se detectaron ${issues.length} ajustes (${joinSpanishList([...new Set(issues.map((issue) => ISSUE_KIND_LABEL_ES[issue.kind]))])}). Revisa el detalle debajo.`;
+  return [base, ...tips].filter(Boolean).join(' ');
+}
+
 /**
  * Rule-based review of short A0–A1 answers. It only reports errors it can identify with the
  * pack lexicon, so a clean result means "no known error", not "correct".
@@ -124,11 +177,13 @@ export function reviewDanishWriting(response: string): LocalWritingReview {
   let text = response.normalize('NFC').trim();
   text = fixDigraphs(text, issues);
   text = fixCapitalJeg(text, issues);
-  text = fixV2(text, issues);
-  text = fixGender(text, issues);
   text = fixPresent(text, issues);
+  text = fixV2(text, issues);
+  text = fixQuestionV2(text, issues);
+  text = fixGender(text, issues);
 
   const grammarNoteIds = [...new Set(issues.flatMap((issue) => NOTE_BY_ISSUE[issue.kind] ?? []))];
   const tips = /[.!?…]["»”]?$/.test(text) ? [] : ['Cierra la frase con un punto o un signo de interrogación.'];
-  return { correctedText: text, issues, grammarNoteIds, tips };
+  const explanation = buildSummaryExplanation(issues, tips);
+  return { correctedText: text, issues, grammarNoteIds, tips, explanation };
 }

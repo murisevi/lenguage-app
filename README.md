@@ -71,5 +71,11 @@ bun run build
 
 Copia `.env.example` a `.env`:
 - Si defines `DATABASE_URL` (Supabase, Neon o `docker compose up -d`), `apps/api` usa PostgreSQL automáticamente con Drizzle ORM.
-- Si defines `GEMINI_API_KEY`, `ANTHROPIC_API_KEY` u `OPENAI_API_KEY`, la corrección de escritura y el tutor del Lector usan IA. `GEMINI_MODEL`, `ANTHROPIC_MODEL` y `OPENAI_MODEL` cambian el modelo de cada proveedor.
+- Si defines `GEMINI_API_KEY`, `ANTHROPIC_API_KEY` u `OPENAI_API_KEY`, la corrección de escritura, el tutor del Lector y la traducción de frases importadas usan IA. `GEMINI_MODEL`, `ANTHROPIC_MODEL` y `OPENAI_MODEL` cambian el modelo de cada proveedor (por defecto `gemini-2.5-flash`, `claude-haiku-5-5` y `gpt-4o-mini`).
 - Con PostgreSQL, crea o actualiza las tablas con `bun run --cwd packages/db db:push` (el audio importado usa la tabla `media_files`).
+
+### Seguridad y publicación de la API
+
+- **Token obligatorio con claves de IA:** si configuras cualquier clave de IA (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY` u `OPENAI_API_KEY`), el servidor exige definir también `API_AUTH_TOKEN` para arrancar (puedes desactivar esta comprobación solo en desarrollo local de confianza con `ALLOW_UNAUTHENTICATED_AI=1`). La verificación del encabezado `Authorization: Bearer …` usa comparación de tiempo constante.
+- **`VITE_API_AUTH_TOKEN` no es un secreto:** Vite incrusta las variables `VITE_*` en el JavaScript público de la PWA. Cualquiera que cargue una copia pública del frontend puede leer ese token. Si publicas la API por HTTPS para usarla desde el iPhone, no dependas solo de `VITE_API_AUTH_TOKEN`: restringe el acceso a nivel de red o proxy inverso (por ejemplo Tailscale/VPN, Cloudflare Access o un despliegue privado).
+- **Límite de peticiones:** los endpoints de corrección (`/api/feedback/*`, `/api/ai/feedback`), tutor (`/api/tutor/*`), traducción (`/api/translate`) e importación por URL (`/api/import/*`) aplican un límite por ventana deslizante en memoria (30 peticiones/minuto por IP y usuario por defecto; configurable con `API_RATE_LIMIT_MAX` y `API_RATE_LIMIT_WINDOW_MS`).

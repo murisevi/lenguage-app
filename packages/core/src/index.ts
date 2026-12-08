@@ -6,3 +6,4 @@ export * from './planner/session.ts';
 export * from './feedback/reinforce.ts';
 export * from './utils/id.ts';
 export * from './utils/timing.ts';
+export * from './utils/cloze.ts';

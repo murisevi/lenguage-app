@@ -1,5 +1,5 @@
 import { Volume2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { AnswerCheckResult, DictationItem } from '@lenguage/core';
 import { sentenceClip } from '../audio/playback.ts';
 import { useAudioPlayback } from '../audio/speechEngine.ts';
@@ -7,15 +7,17 @@ import { useLearner } from '../state/LearnerProvider.tsx';
 import { PlaybackSpeedControl } from './PlaybackSpeedControl.tsx';
 
 type Mode = 'gap' | 'sentence';
+const MAX_ATTEMPT_MS = 300_000;
 
 export function DictationDrill({ items }: { items: DictationItem[] }) {
-  const { pack, events, appendEvent } = useLearner();
+  const { pack, events, recordDictationAttempt } = useLearner();
   const audio = useAudioPlayback();
   const [mode, setMode] = useState<Mode>('gap');
   const [index, setIndex] = useState<number | null>(null);
   const [input, setInput] = useState('');
   const [heard, setHeard] = useState(false);
   const [result, setResult] = useState<AnswerCheckResult | null>(null);
+  const startedAtRef = useRef<number | null>(null);
   const solved = useMemo(() => new Set(events.flatMap((event) =>
     event.kind === 'dictation_attempt' && event.payload.mode === mode && event.payload.correct
       ? [event.payload.sentenceId] : []
@@ -31,6 +33,7 @@ export function DictationDrill({ items }: { items: DictationItem[] }) {
     setHeard(false);
     setInput('');
     setResult(null);
+    startedAtRef.current = null;
   };
 
   const switchMode = (nextMode: Mode) => {
@@ -59,6 +62,9 @@ export function DictationDrill({ items }: { items: DictationItem[] }) {
           type="button" aria-label="Escuchar dictado"
           className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-[var(--ink)] bg-[var(--strand-fluency)]"
           onClick={() => {
+            if (startedAtRef.current === null) {
+              startedAtRef.current = performance.now();
+            }
             setIndex(activeIndex);
             setHeard(false);
             audio.play([sentenceClip(item.sentence, pack.bcp47SpeechTag)], { onEnd: () => setHeard(true) });
@@ -72,10 +78,17 @@ export function DictationDrill({ items }: { items: DictationItem[] }) {
         event.preventDefault();
         if (!heard || result || !input.trim()) return;
         const check = pack.checkTypedAnswer(input.normalize('NFC'), expected);
+        const correct = check.isExact || (check.usedFallbackDigraph && check.distance === 0);
+        const durationMs =
+          startedAtRef.current !== null
+            ? Math.min(MAX_ATTEMPT_MS, Math.max(0, Math.round(performance.now() - startedAtRef.current)))
+            : 0;
         setResult(check);
-        void appendEvent({
-          kind: 'dictation_attempt',
-          payload: { sentenceId: item.sentence.id, mode, correct: check.isExact || (check.usedFallbackDigraph && check.distance === 0) },
+        void recordDictationAttempt({
+          sentenceId: item.sentence.id,
+          mode,
+          correct,
+          durationMs,
         });
       }}>
         <input

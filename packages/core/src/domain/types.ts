@@ -242,7 +242,32 @@ export interface ContentCompletedEvent extends BaseLearningEvent {
 
 export interface DictationAttemptEvent extends BaseLearningEvent {
   kind: 'dictation_attempt';
-  payload: { sentenceId: string; mode: 'gap' | 'sentence'; correct: boolean };
+  /** `durationMs` (listening and typing time) is missing in events stored before it was recorded. */
+  payload: { sentenceId: string; mode: 'gap' | 'sentence'; correct: boolean; durationMs?: number };
+}
+
+/** One answer in the numbers, clock times and prices drill. */
+export interface NumberDrillAttemptEvent extends BaseLearningEvent {
+  kind: 'number_drill_attempt';
+  payload: { modeId: string; correct: boolean; durationMs: number };
+}
+
+/** Preferences shared by every device of the learner; the latest value of each field wins. */
+export interface PreferencesUpdatedEvent extends BaseLearningEvent {
+  kind: 'preferences_updated';
+  payload: { preferences: Partial<SyncedPreferences> };
+}
+
+/** The learner reached the end of a daily session (standard or 2-minute rescue). */
+export interface SessionCompletedEvent extends BaseLearningEvent {
+  kind: 'session_completed';
+  payload: {
+    mode: 'standard' | 'rescue_2min';
+    durationMs: number;
+    plannedMinutes: number;
+    blocksDone: number;
+    blocksPlanned: number;
+  };
 }
 
 export interface ProductionSubmissionEvent extends BaseLearningEvent {
@@ -328,7 +353,10 @@ export type LearningEvent =
   | ProductionSubmissionEvent
   | ProductionFeedbackEvent
   | NodeAnnotatedEvent
-  | ExternalInputEvent;
+  | ExternalInputEvent
+  | NumberDrillAttemptEvent
+  | PreferencesUpdatedEvent
+  | SessionCompletedEvent;
 
 // ============================================================================
 // Learner Preferences & Projections
@@ -358,6 +386,16 @@ export const DEFAULT_LEARNER_PREFERENCES: LearnerPreferences = {
   explanationLanguage: 'es',
 };
 
+/** Preferences that change the shared schedule and are therefore synced between devices. */
+export const SYNCED_PREFERENCE_KEYS = [
+  'dailyMinutes',
+  'maxNewPerDay',
+  'desiredRetentionReceptive',
+  'desiredRetentionProductive',
+  'explanationLanguage',
+] as const;
+export type SyncedPreferences = Pick<LearnerPreferences, (typeof SYNCED_PREFERENCE_KEYS)[number]>;
+
 export type CardKey = `${NodeId}::${SrsSkill}`;
 
 export interface SrsCardState {
@@ -380,6 +418,28 @@ export interface SrsCardState {
 }
 
 export type NodeMasteryStatus = 'unseen' | 'learning' | 'known';
+
+/**
+ * Finer steps shown to the learner while a word is still «learning»: seen in a text, in review,
+ * already stable for a week, known (stable for `knownStabilityDays` or marked by the learner).
+ */
+export interface MasteryLevelCounts {
+  seen: number;
+  learning: number;
+  learned: number;
+  known: number;
+}
+
+/** Practice of one local calendar day (YYYY-MM-DD). */
+export interface DayActivity {
+  dayKey: string;
+  /** Minutes credited to the four strands that day, in the app and outside it. */
+  minutes: number;
+  sessionsCompleted: number;
+  standardSessionsCompleted: number;
+  /** Duration of the sessions completed that day. */
+  sessionMinutes: number;
+}
 
 export interface NodeProgress {
   nodeId: NodeId;
@@ -410,11 +470,27 @@ export interface LearnerProjection {
   monthlyMinutesExternal: number;
   totalReviews: number;
   passedReviews: number;
+  /** Share of passed reviews among those made on a later day than the previous review of the card. */
   observedRetention: number | null;
+  /** Reviews counted in `observedRetention`. */
+  retentionSampleSize: number;
   knownCount: number;
   learningCount: number;
   stage: LearnerStage;
+  /** Words added to review on the local day of `now`. */
   newEnrolledToday: number;
+  levelCounts: MasteryLevelCounts;
+  /** Last completion of each content, used to rotate texts once everything has been read. */
+  contentLastCompletedAt: Map<ContentId, string>;
+  /** Local day of `now` (YYYY-MM-DD). */
+  todayKey: string;
+  activityByDay: Map<string, DayActivity>;
+  /** Consecutive days, up to today or yesterday, with a completed standard session. */
+  streakDays: number;
+  /** Effective preferences (base preferences overlaid with `preferences_updated` events). */
+  preferences: LearnerPreferences;
+  /** Synced preference fields explicitly recorded via `preferences_updated` events. */
+  syncedPreferences: Partial<SyncedPreferences>;
   /** Newest first. */
   productionSubmissions: ProductionSubmissionView[];
   /** Learner glosses for words outside the pack lexicon, latest annotation wins. */

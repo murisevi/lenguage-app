@@ -1,20 +1,26 @@
 import { z } from 'zod';
 import {
   findReinforcementNodes,
+  TranslateResponseSchema,
+  TutorExplanationSchema,
+  WritingFeedbackSchema,
   type ContextExplanation,
   type FeedbackProvider,
   type LanguagePack,
+  type ParsedTranslateRequest,
   type ParsedTutorExplainRequest,
   type ParsedWritingFeedbackRequest,
+  type TranslateResponse,
   type TutorExplanation,
   type WritingFeedback,
   type WritingIssue,
 } from '@lenguage/core';
 
 /**
- * Live language-model calls for writing feedback and the contextual tutor. Gemini, Anthropic and
- * OpenAI are tried in that order when their keys are set; every answer is validated before use,
- * and the language pack's offline rules answer when no provider is configured or all fail.
+ * Live language-model calls for writing feedback, the contextual tutor and sentence translation.
+ * Gemini, Anthropic and OpenAI are tried in that order when their keys are set; every answer is
+ * clamped to the contract limits and validated before use, and the language pack's offline rules
+ * answer feedback/tutor requests when no provider is configured or all fail.
  */
 export interface AiEnvironment {
   GEMINI_API_KEY?: string;
@@ -28,31 +34,70 @@ export interface AiEnvironment {
 export interface AiOptions {
   env?: AiEnvironment;
   fetchImpl?: typeof fetch;
+  /** Per-provider request timeout in ms (default 12_000). */
   timeoutMs?: number;
+  /** Total request budget across fallback providers in ms (default 25_000). */
+  totalBudgetMs?: number;
 }
 
+export const DEFAULT_PROVIDER_TIMEOUT_MS = 12_000;
+export const DEFAULT_TOTAL_BUDGET_MS = 25_000;
+
+export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+export const DEFAULT_ANTHROPIC_MODEL = 'claude-haiku-5-5';
+export const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
+
 type JsonSchema = Record<string, unknown>;
-type ProviderCall = (system: string, user: string, schema: JsonSchema) => Promise<unknown>;
+type ProviderCall = (system: string, user: string, schema: JsonSchema, timeoutMs: number) => Promise<unknown>;
 
 const ISSUE_KINDS = ['word_order', 'gender', 'inflection', 'spelling', 'vocabulary', 'naturalness', 'other'] as const;
 
-function providers({ env = process.env as AiEnvironment, fetchImpl = fetch, timeoutMs = 20_000 }: AiOptions): [Exclude<FeedbackProvider, 'local_heuristic'>, ProviderCall][] {
-  const post = async (url: string, headers: Record<string, string>, body: unknown) => {
-    const res = await fetchImpl(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...headers },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+function clampText(text: string, max: number): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= max) return trimmed;
+  if (max <= 1) return trimmed.slice(0, max);
+  return `${trimmed.slice(0, max - 1).trimEnd()}…`;
+}
+
+async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new DOMException('AI provider request timed out', 'TimeoutError')), ms);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+function providers({
+  env = process.env as AiEnvironment,
+  fetchImpl = fetch,
+}: AiOptions): [Exclude<FeedbackProvider, 'local_heuristic'>, ProviderCall][] {
+  const post = async (url: string, headers: Record<string, string>, body: unknown, timeoutMs: number) => {
+    const attemptDeadline = Date.now() + timeoutMs;
+    const res = await withTimeout(
+      fetchImpl(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(timeoutMs),
+      }),
+      timeoutMs
+    );
     if (!res.ok) throw new Error(`${url} answered ${res.status}`);
-    return (await res.json()) as unknown;
+    const remaining = Math.max(1, attemptDeadline - Date.now());
+    return (await withTimeout(res.json(), remaining)) as unknown;
   };
   const list: [Exclude<FeedbackProvider, 'local_heuristic'>, ProviderCall][] = [];
 
   if (env.GEMINI_API_KEY) {
     const key = env.GEMINI_API_KEY;
-    const model = env.GEMINI_MODEL || 'gemini-2.5-flash';
-    list.push(['gemini', async (system, user) => {
+    const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
+    list.push(['gemini', async (system, user, _schema, timeoutMs) => {
       const data = (await post(
         `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
         { 'x-goog-api-key': key },
@@ -61,7 +106,8 @@ function providers({ env = process.env as AiEnvironment, fetchImpl = fetch, time
           contents: [{ role: 'user', parts: [{ text: user }] }],
           // The prompt lists the keys and every answer is validated, so a schema is not sent here.
           generationConfig: { responseMimeType: 'application/json', temperature: 0.2 },
-        }
+        },
+        timeoutMs
       )) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
       return JSON.parse(data.candidates?.[0]?.content?.parts?.[0]?.text ?? '');
     }]);
@@ -69,8 +115,8 @@ function providers({ env = process.env as AiEnvironment, fetchImpl = fetch, time
 
   if (env.ANTHROPIC_API_KEY) {
     const key = env.ANTHROPIC_API_KEY;
-    const model = env.ANTHROPIC_MODEL || 'claude-haiku-5-5';
-    list.push(['anthropic', async (system, user, schema) => {
+    const model = env.ANTHROPIC_MODEL || DEFAULT_ANTHROPIC_MODEL;
+    list.push(['anthropic', async (system, user, schema, timeoutMs) => {
       const data = (await post(
         'https://api.anthropic.com/v1/messages',
         { 'x-api-key': key, 'anthropic-version': '2026-10-21' },
@@ -81,7 +127,8 @@ function providers({ env = process.env as AiEnvironment, fetchImpl = fetch, time
           output_config: { effort: 'low', format: { type: 'json_schema', schema } },
           system,
           messages: [{ role: 'user', content: user }],
-        }
+        },
+        timeoutMs
       )) as { stop_reason?: string; content?: { type: string; text?: string }[] };
       if (data.stop_reason === 'refusal' || data.stop_reason === 'max_tokens') {
         throw new Error(`Anthropic stopped with ${data.stop_reason}`);
@@ -93,8 +140,8 @@ function providers({ env = process.env as AiEnvironment, fetchImpl = fetch, time
 
   if (env.OPENAI_API_KEY) {
     const key = env.OPENAI_API_KEY;
-    const model = env.OPENAI_MODEL || 'gpt-4o-mini';
-    list.push(['openai', async (system, user, schema) => {
+    const model = env.OPENAI_MODEL || DEFAULT_OPENAI_MODEL;
+    list.push(['openai', async (system, user, schema, timeoutMs) => {
       const data = (await post(
         'https://api.openai.com/v1/chat/completions',
         { Authorization: `Bearer ${key}` },
@@ -105,7 +152,8 @@ function providers({ env = process.env as AiEnvironment, fetchImpl = fetch, time
             { role: 'system', content: system },
             { role: 'user', content: user },
           ],
-        }
+        },
+        timeoutMs
       )) as { choices?: { message?: { content?: string } }[] };
       return JSON.parse(data.choices?.[0]?.message?.content ?? '');
     }]);
@@ -120,12 +168,19 @@ async function firstValid<T>(
   schema: JsonSchema,
   parse: (value: unknown) => T | undefined
 ): Promise<{ provider: Exclude<FeedbackProvider, 'local_heuristic'>; value: T } | undefined> {
+  const perProviderTimeout = Math.max(1, options.timeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS);
+  const totalBudget = Math.max(1, options.totalBudgetMs ?? DEFAULT_TOTAL_BUDGET_MS);
+  const deadline = Date.now() + totalBudget;
+
   for (const [provider, call] of providers(options)) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    const attemptTimeout = Math.min(perProviderTimeout, remaining);
     try {
-      const value = parse(await call(system, user, schema));
+      const value = parse(await call(system, user, schema, attemptTimeout));
       if (value !== undefined) return { provider, value };
     } catch {
-      // Try the next provider, then the offline rules.
+      // Try the next provider within the remaining budget, then fall back.
     }
   }
   return undefined;
@@ -147,17 +202,17 @@ function grammarCatalog(pack: LanguagePack | undefined): string {
 // ============================================================================
 
 const ModelFeedbackSchema = z.object({
-  correctedText: z.string().min(1),
-  naturalAlternative: z.string(),
-  explanation: z.string().min(1),
+  correctedText: z.string().trim().min(1),
+  naturalAlternative: z.string().optional().default(''),
+  explanation: z.string().trim().min(1),
   isCorrect: z.boolean(),
   issues: z.array(z.object({
     kind: z.enum(ISSUE_KINDS),
     original: z.string(),
     correction: z.string(),
     noteEs: z.string(),
-  })).max(8),
-  grammarNoteIds: z.array(z.string()).max(6),
+  })),
+  grammarNoteIds: z.array(z.string()),
 });
 
 const FEEDBACK_JSON_SCHEMA = strictObject({
@@ -176,6 +231,31 @@ const FEEDBACK_JSON_SCHEMA = strictObject({
   },
   grammarNoteIds: { type: 'array', items: { type: 'string' } },
 });
+
+function clampWritingFeedback(feedback: WritingFeedback): WritingFeedback {
+  const correctedText = clampText(feedback.correctedText, 4000);
+  const altCandidate = feedback.naturalAlternative ? clampText(feedback.naturalAlternative, 4000) : '';
+  const naturalAlternative = altCandidate && altCandidate !== correctedText ? altCandidate : undefined;
+  const issues: WritingIssue[] = feedback.issues.slice(0, 12).map((issue) => ({
+    kind: issue.kind,
+    original: clampText(issue.original, 400),
+    correction: clampText(issue.correction, 400),
+    noteEs: clampText(issue.noteEs, 600),
+  }));
+  const reinforceNodeIds = [...new Set(feedback.reinforceNodeIds.map((id) => id.trim()).filter(Boolean))].slice(0, 12);
+  const grammarNoteIds = [...new Set(feedback.grammarNoteIds.map((id) => id.trim()).filter(Boolean))].slice(0, 12);
+
+  return WritingFeedbackSchema.parse({
+    correctedText,
+    ...(naturalAlternative ? { naturalAlternative } : {}),
+    explanation: clampText(feedback.explanation, 2000),
+    isCorrect: feedback.isCorrect,
+    issues,
+    reinforceNodeIds,
+    grammarNoteIds,
+    provider: feedback.provider,
+  });
+}
 
 function feedbackPrompts(req: ParsedWritingFeedbackRequest, pack: LanguagePack | undefined) {
   const language = pack ? `${pack.name} (${pack.id})` : req.languageId;
@@ -211,12 +291,19 @@ function localFeedback(req: ParsedWritingFeedbackRequest, pack: LanguagePack | u
       provider: 'local_heuristic',
     };
   }
-  const explanation = review.issues.length
-    ? review.issues.map((issue) => issue.noteEs).join(' ')
-    : 'No encontré errores de orden V2, género en/et, presente ni æ/ø/å. La revisión local solo cubre esas reglas; con un proveedor de IA configurado recibirás una corrección completa.';
+  const explanation = review.explanation?.trim()
+    ? review.explanation.trim()
+    : [
+        review.issues.length
+          ? `Se detectaron ${review.issues.length} ajustes en las reglas locales. Revisa el detalle debajo.`
+          : 'No se encontraron errores en las reglas revisadas (orden V2, género en/et, presente y grafía æ/ø/å). La revisión local solo cubre esas reglas.',
+        ...review.tips,
+      ]
+        .filter(Boolean)
+        .join(' ');
   return {
     correctedText: review.correctedText,
-    explanation: [explanation, ...review.tips].join(' '),
+    explanation,
     isCorrect: review.issues.length === 0,
     issues: review.issues,
     grammarNoteIds: review.grammarNoteIds,
@@ -248,7 +335,7 @@ export async function generateWritingFeedback(
   const reinforceNodeIds = pack
     ? findReinforcementNodes((text) => pack.tokenizeSentence(text), req.learnerResponse, base.correctedText, base.issues)
     : [];
-  return { ...base, reinforceNodeIds };
+  return clampWritingFeedback({ ...base, reinforceNodeIds });
 }
 
 // ============================================================================
@@ -256,10 +343,10 @@ export async function generateWritingFeedback(
 // ============================================================================
 
 const ModelExplanationSchema = z.object({
-  structure: z.string(),
-  explanation: z.string().min(1),
-  grammarNoteIds: z.array(z.string()).max(4),
-  examples: z.array(z.object({ target: z.string(), translationEs: z.string() })).max(3),
+  structure: z.string().optional().default(''),
+  explanation: z.string().trim().min(1),
+  grammarNoteIds: z.array(z.string()),
+  examples: z.array(z.object({ target: z.string(), translationEs: z.string() })),
 });
 
 const EXPLANATION_JSON_SCHEMA = strictObject({
@@ -268,6 +355,21 @@ const EXPLANATION_JSON_SCHEMA = strictObject({
   grammarNoteIds: { type: 'array', items: { type: 'string' } },
   examples: { type: 'array', items: strictObject({ target: { type: 'string' }, translationEs: { type: 'string' } }) },
 });
+
+function clampTutorExplanation(exp: TutorExplanation): TutorExplanation {
+  const structure = exp.structure ? clampText(exp.structure, 200) : undefined;
+  return TutorExplanationSchema.parse({
+    focus: clampText(exp.focus, 200),
+    ...(structure ? { structure } : {}),
+    explanation: clampText(exp.explanation, 2500),
+    grammarNoteIds: [...new Set(exp.grammarNoteIds.map((id) => id.trim()).filter(Boolean))].slice(0, 8),
+    examples: exp.examples.slice(0, 4).map((example) => ({
+      target: clampText(example.target, 500),
+      translationEs: clampText(example.translationEs, 500),
+    })),
+    provider: exp.provider,
+  });
+}
 
 function localExplanation(req: ParsedTutorExplainRequest, pack: LanguagePack | undefined): ContextExplanation {
   return pack?.explainInContext?.(req) ?? {
@@ -305,14 +407,56 @@ export async function explainInContext(
   ].filter(Boolean).join('\n');
 
   const live = await firstValid(options, system, user, EXPLANATION_JSON_SCHEMA, (value) => ModelExplanationSchema.safeParse(value).data);
-  if (!live) return { ...local, provider: 'local_heuristic' };
+  if (!live) return clampTutorExplanation({ ...local, provider: 'local_heuristic' });
   const knownNotes = new Set(pack?.grammarNotes.map((note) => note.id));
-  return {
+  return clampTutorExplanation({
     focus: local.focus,
     structure: live.value.structure.trim() || local.structure,
     explanation: live.value.explanation.trim(),
     grammarNoteIds: [...new Set(live.value.grammarNoteIds.filter((id) => knownNotes.has(id)))],
     examples: live.value.examples.slice(0, 2),
     provider: live.provider,
-  };
+  });
+}
+
+// ============================================================================
+// Sentence translation (QA-44)
+// ============================================================================
+
+const ModelTranslationsSchema = z.object({
+  translations: z.array(z.string()),
+});
+
+const TRANSLATIONS_JSON_SCHEMA = strictObject({
+  translations: {
+    type: 'array',
+    items: { type: 'string' },
+  },
+});
+
+export async function translateSentences(
+  req: ParsedTranslateRequest,
+  pack?: LanguagePack,
+  options: AiOptions = {}
+): Promise<TranslateResponse | null> {
+  const sourceLang = pack ? `${pack.name} (${pack.id})` : req.languageId;
+  const targetLang = req.targetLanguage === 'es' ? 'español' : 'inglés';
+  const system = [
+    `Eres un traductor preciso de ${sourceLang} a ${targetLang} para un estudiante de idiomas.`,
+    `Traduce cada frase del array de entrada a un ${targetLang} natural y fiel al original.`,
+    'Responde solo con un objeto JSON con la clave "translations": un array de cadenas con exactamente la misma longitud y el mismo orden que el array "sentences" de entrada.',
+    'No omitas, fusiones ni dividas frases.',
+  ].join('\n');
+  const user = JSON.stringify({ sentences: req.sentences });
+
+  const live = await firstValid(options, system, user, TRANSLATIONS_JSON_SCHEMA, (value) => {
+    const parsed = ModelTranslationsSchema.safeParse(value);
+    if (!parsed.success || parsed.data.translations.length !== req.sentences.length) return undefined;
+    return parsed.data.translations.map((item) => clampText(item, 1500));
+  });
+  if (!live) return null;
+  return TranslateResponseSchema.parse({
+    translations: live.value,
+    provider: live.provider,
+  });
 }

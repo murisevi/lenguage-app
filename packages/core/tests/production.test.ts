@@ -90,13 +90,17 @@ describe('packages/core · production with deferred feedback', () => {
     expect(coverage).toMatchObject({ totalLexicalTokens: 1, unknownTokens: 1, knownPct: 0 });
   });
 
-  test('reinforcement uses the corrected fragments, or the whole correction when no issue is listed', () => {
+  test('reinforcement extracts only tokens that changed between original and correction', () => {
     const tokenize = (text: string): ContentToken[] =>
       text.split(/\s+/).filter(Boolean).map((word) => ({ surface: word, nodeId: `da:${word.toLowerCase()}` }));
-    const issue = { kind: 'gender' as const, original: 'et kaffe', correction: 'en kaffe', noteEs: '' };
-    expect(findReinforcementNodes(tokenize, 'Jeg vil have et kaffe', 'Jeg vil have en kaffe', [issue])).toEqual(['da:en', 'da:kaffe']);
+    const genderIssue = { kind: 'gender' as const, original: 'et kaffe', correction: 'en kaffe', noteEs: '' };
+    expect(findReinforcementNodes(tokenize, 'Jeg vil have et kaffe', 'Jeg vil have en kaffe', [genderIssue])).toEqual(['da:en']);
+    const verbIssue = { kind: 'inflection' as const, original: 'Jeg hedde', correction: 'Jeg hedder', noteEs: '' };
+    expect(findReinforcementNodes(tokenize, 'Jeg hedde Ana', 'Jeg hedder Ana', [verbIssue])).toEqual(['da:hedder']);
+    const orderIssue = { kind: 'word_order' as const, original: 'I dag jeg cykler', correction: 'I dag cykler jeg', noteEs: '' };
+    expect(findReinforcementNodes(tokenize, 'I dag jeg cykler', 'I dag cykler jeg', [orderIssue])).toEqual([]);
     expect(findReinforcementNodes(tokenize, 'Hej', 'Hej', [])).toEqual([]);
-    expect(findReinforcementNodes(tokenize, 'jeg bo', 'jeg bor', [])).toEqual(['da:jeg', 'da:bor']);
+    expect(findReinforcementNodes(tokenize, 'jeg bo', 'jeg bor', [])).toEqual(['da:bor']);
   });
 });
 
@@ -108,10 +112,23 @@ describe('packages/core · sentence timings for imported recordings', () => {
     expect(timed.map((s) => [s.startMs, s.endMs])).toEqual([[0, 3810], [3810, 16190], [16190, 20000]]);
   });
 
-  test('uses tapped starts and spreads the rest of the recording after the last tap', () => {
-    const timed = applySentenceStarts(sentences, [500, 2000], 20_000);
-    expect(timed.map((s) => [s.startMs, s.endMs])).toEqual([[500, 2000], [2000, 15765], [15765, 20000]]);
-    // Taps never go backwards or past the end of the recording.
-    expect(applySentenceStarts(sentences, [900, 400, 30_000], 20_000).map((s) => s.startMs)).toEqual([900, 900, 20_000]);
+  test('compensates reaction time by default, supports custom offset, and keeps strict monotonic order', () => {
+    // Default 250 ms reaction-time compensation
+    const compensated = applySentenceStarts(sentences, [500, 2000], 20_000);
+    expect(compensated.map((s) => [s.startMs, s.endMs])).toEqual([[250, 1750], [1750, 15706], [15706, 20000]]);
+
+    // Explicit 0 ms offset preserves raw timestamps
+    const raw = applySentenceStarts(sentences, [500, 2000], 20_000, 0);
+    expect(raw.map((s) => [s.startMs, s.endMs])).toEqual([[500, 2000], [2000, 15765], [15765, 20000]]);
+
+    // Very early taps clamp >= 0 and stay strictly monotonic so sentences never overlap
+    const early = applySentenceStarts(sentences, [100, 150, 30_000], 20_000);
+    expect(early.map((s) => s.startMs)).toEqual([0, 1, 20_000]);
+    expect(early[0]!.endMs).toBe(1);
+    expect(early[1]!.endMs).toBe(20_000);
+
+    // Out-of-order taps never go backwards or past the end of the recording
+    const outOfOrder = applySentenceStarts(sentences, [900, 400, 30_000], 20_000, 0);
+    expect(outOfOrder.map((s) => s.startMs)).toEqual([900, 901, 20_000]);
   });
 });

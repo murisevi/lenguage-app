@@ -81,6 +81,8 @@ export interface LocalWritingReview {
   grammarNoteIds: string[];
   /** Advice that is not a correction, e.g. a missing final punctuation mark. */
   tips: string[];
+  /** Short summary of the findings so callers do not repeat every issue note verbatim. */
+  explanation?: string;
 }
 
 export interface ContextExplanationInput {
@@ -114,6 +116,8 @@ export interface LanguagePack {
   readonly grammarNotes: GrammarNote[];
   readonly contrasts: PhonologicalContrast[];
   readonly seedContents: ContentItem[];
+  /** Short notes for proper names used in the course content (e.g. «København» → «Copenhague»). */
+  readonly properNames?: Readonly<Record<string, string>>;
   readonly milestones: ProficiencyMilestone[];
   readonly listeningLab?: {
     dictation: DictationItem[];

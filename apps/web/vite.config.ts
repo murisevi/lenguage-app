@@ -12,7 +12,13 @@ export default defineConfig({
       srcDir: 'src',
       filename: 'sw.ts',
       registerType: 'autoUpdate',
-      includeAssets: ['icon.svg'],
+      includeAssets: [
+        'icon.svg',
+        'apple-touch-icon.png',
+        'icon-192.png',
+        'icon-512.png',
+        'icon-512-maskable.png',
+      ],
       manifest: {
         name: 'Klang · Sistema de Idiomas',
         short_name: 'Klang',
@@ -24,10 +30,28 @@ export default defineConfig({
         start_url: '/',
         icons: [
           {
+            src: '/icon-192.png',
+            sizes: '192x192',
+            type: 'image/png',
+            purpose: 'any',
+          },
+          {
+            src: '/icon-512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'any',
+          },
+          {
+            src: '/icon-512-maskable.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable',
+          },
+          {
             src: '/icon.svg',
             sizes: 'any',
             type: 'image/svg+xml',
-            purpose: 'any maskable',
+            purpose: 'any',
           },
         ],
       },
@@ -36,6 +60,43 @@ export default defineConfig({
       },
     }),
   ],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const normalized = id.replace(/\\/g, '/');
+          if (normalized.includes('/packages/lang-da/') || normalized.includes('@lenguage/lang-da')) {
+            return 'danish-pack';
+          }
+          if (
+            normalized.includes('/packages/core/') ||
+            normalized.includes('@lenguage/core') ||
+            normalized.includes('/node_modules/ts-fsrs/') ||
+            normalized.includes('/node_modules/zod/')
+          ) {
+            return 'core-srs';
+          }
+          if (normalized.includes('/node_modules/@tanstack/react-router')) {
+            return 'router';
+          }
+          if (
+            normalized.includes('/node_modules/react-dom/') ||
+            normalized.includes('/node_modules/react/') ||
+            normalized.includes('/node_modules/scheduler/')
+          ) {
+            return 'react';
+          }
+          if (normalized.includes('/node_modules/dexie')) {
+            return 'dexie';
+          }
+          if (normalized.includes('/node_modules/lucide-react/')) {
+            return 'icons';
+          }
+          return undefined;
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     proxy: {

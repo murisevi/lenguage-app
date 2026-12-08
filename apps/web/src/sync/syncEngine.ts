@@ -1,26 +1,107 @@
 import {
+  LearningEventSchema,
   MAX_PUSH_EVENTS,
+  TranslateResponseSchema,
   type ContentItem,
   type ImportUrlResponse,
   type LearningEvent,
   type SyncPullResponse,
   type SyncPushResponse,
+  type TranslateRequest,
+  type TranslateResponse,
   type TutorExplainRequest,
   type TutorExplanation,
   type WritingFeedback,
   type WritingFeedbackRequest,
 } from '@lenguage/core';
 import {
+  clearPendingContentDelete,
   eventToRow,
   getLastSeqServer,
+  listFailedUploads,
+  listPendingContentDeletes,
+  listQuarantinedEvents,
   localDb,
+  markImportedContentError,
+  markMediaError,
+  markPendingDeleteError,
+  quarantineEvents,
   rowToEvent,
   setLastSeqServer,
+  type FailedUploadInfo,
+  type LocalDbLike,
+  type QuarantinedEventInfo,
 } from '../db/localDb.ts';
 
-export type SyncState = 'idle' | 'syncing' | 'synced' | 'offline';
+export type SyncState = 'idle' | 'syncing' | 'synced' | 'offline' | 'error' | 'unauthorized';
+
+export interface SyncResult {
+  status: SyncState;
+  pushed: number;
+  pulled: number;
+  pendingCount: number;
+  lastError: string | null;
+  quarantinedCount: number;
+  quarantinedEvents: QuarantinedEventInfo[];
+  failedUploadsCount: number;
+  failedUploads: FailedUploadInfo[];
+}
+
+export interface SyncOptions {
+  fetch?: typeof fetch;
+  db?: LocalDbLike;
+  isOffline?: () => boolean;
+}
+
+export interface RequestOptions {
+  timeoutMs?: number;
+  /** Invoked once if the request has not completed within `slowAfterMs` (default 8000 ms). */
+  onSlow?: () => void;
+  slowAfterMs?: number;
+  fetch?: typeof fetch;
+  isOffline?: () => boolean;
+}
+
+export class SyncHttpError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'SyncHttpError';
+    this.status = status;
+  }
+}
+
+export class ApiClientError extends Error {
+  readonly status: number;
+  readonly isClientError: boolean;
+  readonly isUnauthorized: boolean;
+  readonly isTimeout: boolean;
+  readonly isOffline: boolean;
+
+  constructor(
+    message: string,
+    options: {
+      status?: number;
+      isClientError?: boolean;
+      isUnauthorized?: boolean;
+      isTimeout?: boolean;
+      isOffline?: boolean;
+    } = {}
+  ) {
+    super(message);
+    this.name = 'ApiClientError';
+    this.status = options.status ?? 0;
+    this.isClientError = Boolean(options.isClientError);
+    this.isUnauthorized = Boolean(options.isUnauthorized);
+    this.isTimeout = Boolean(options.isTimeout);
+    this.isOffline = Boolean(options.isOffline);
+  }
+}
 
 const API_BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '') ?? '';
+const DEFAULT_CLIENT_TIMEOUT_MS = 30_000;
+const DEFAULT_SLOW_NOTICE_MS = 8_000;
 
 function getHeaders(contentType: string | null = 'application/json'): Record<string, string> {
   const headers: Record<string, string> = { 'X-User-Id': 'personal-default' };
@@ -30,166 +111,536 @@ function getHeaders(contentType: string | null = 'application/json'): Record<str
   return headers;
 }
 
-const isOffline = () => typeof navigator !== 'undefined' && !navigator.onLine;
+const defaultIsOffline = () => typeof navigator !== 'undefined' && !navigator.onLine;
 
-async function pendingCount(): Promise<number> {
-  return localDb.events.where('synced').equals(0).count();
+async function readServerError(res: Response, fallback: string): Promise<string> {
+  try {
+    const body = (await res.json()) as { error?: unknown; message?: unknown };
+    if (typeof body.error === 'string' && body.error.trim()) return body.error.trim();
+    if (typeof body.message === 'string' && body.message.trim()) return body.message.trim();
+  } catch {
+    // Ignore non-JSON error bodies.
+  }
+  return fallback;
 }
 
-/** Sends every pending local event, in batches the server accepts. */
-async function pushEvents(): Promise<number> {
+function isTimeoutError(err: unknown): boolean {
+  return (
+    err instanceof DOMException &&
+    (err.name === 'TimeoutError' || err.name === 'AbortError')
+  );
+}
+
+function runWithSlowTimer<T>(
+  fn: () => Promise<T>,
+  onSlow?: () => void,
+  slowAfterMs = DEFAULT_SLOW_NOTICE_MS
+): Promise<T> {
+  if (!onSlow) return fn();
+  const timer = setTimeout(() => {
+    onSlow();
+  }, slowAfterMs);
+  return fn().finally(() => clearTimeout(timer));
+}
+
+async function computePendingCount(db: LocalDbLike): Promise<number> {
+  const [eventsCount, contentsCount, mediaCount, deletes] = await Promise.all([
+    db.events.where('synced').equals(0).count(),
+    db.importedContents.where('synced').equals(0).count(),
+    db.media.where('synced').equals(0).count(),
+    listPendingContentDeletes(db),
+  ]);
+  const pendingDeletesCount = deletes.filter((row) => row.syncStatus !== 'error').length;
+  return eventsCount + contentsCount + mediaCount + pendingDeletesCount;
+}
+
+/** Sends every pending local event, quarantining any event rejected by the server so the queue never jams. */
+async function pushEvents(
+  db: LocalDbLike,
+  fetchFn: typeof fetch
+): Promise<{ pushed: number; quarantineNote: string | null }> {
   let pushed = 0;
+  let quarantineNote: string | null = null;
+
   for (;;) {
-    const batch = await localDb.events.where('synced').equals(0).limit(MAX_PUSH_EVENTS).toArray();
-    if (!batch.length) return pushed;
-    const res = await fetch(`${API_BASE}/api/sync/push`, {
+    const batch = await db.events.where('synced').equals(0).limit(MAX_PUSH_EVENTS).toArray();
+    if (!batch.length) return { pushed, quarantineNote };
+
+    const res = await fetchFn(`${API_BASE}/api/sync/push`, {
       method: 'POST',
       headers: getHeaders(),
       body: JSON.stringify({ events: batch.map(rowToEvent) }),
     });
-    if (!res.ok) throw new Error(`Push failed: ${res.status}`);
+
+    if (res.status === 401 || res.status === 403) {
+      const msg = await readServerError(res, `Sin autorización del servidor (HTTP ${res.status}).`);
+      throw new SyncHttpError(res.status, msg);
+    }
+
+    if (res.status === 400) {
+      // Fallback for servers that reject the whole batch on 400: isolate locally invalid events and continue.
+      const invalidLocal: { eventId: string; reason: string }[] = [];
+      for (const row of batch) {
+        const parsed = LearningEventSchema.safeParse(rowToEvent(row));
+        if (!parsed.success) {
+          const reason = parsed.error.issues
+            .slice(0, 2)
+            .map((issue) => (issue.path.length ? `${issue.path.join('.')}: ${issue.message}` : issue.message))
+            .join('; ');
+          invalidLocal.push({ eventId: row.eventId, reason });
+        }
+      }
+      if (invalidLocal.length > 0) {
+        await quarantineEvents(invalidLocal, db);
+        quarantineNote = `${invalidLocal.length} evento(s) apartado(s) por datos inválidos.`;
+        continue;
+      }
+      const msg = await readServerError(res, 'El servidor rechazó el envío de eventos (HTTP 400).');
+      throw new SyncHttpError(res.status, msg);
+    }
+
+    if (!res.ok) {
+      const msg = await readServerError(res, `Error del servidor al subir eventos (HTTP ${res.status}).`);
+      throw new SyncHttpError(res.status, msg);
+    }
+
     const data = (await res.json()) as SyncPushResponse;
     pushed += data.accepted;
-    await localDb.events.bulkPut(batch.map((row) => ({ ...row, synced: 1 as const })));
-    if (batch.length < MAX_PUSH_EVENTS) return pushed;
-  }
-}
 
-async function pushImportedContents(): Promise<void> {
-  const rows = await localDb.importedContents.where('synced').equals(0).toArray();
-  for (const row of rows) {
-    const res = await fetch(`${API_BASE}/api/content/imported`, {
-      method: 'POST',
-      headers: getHeaders(),
-      body: JSON.stringify({ content: row.content }),
-    });
-    // A later edit may have happened while uploading; only mark the copy that was sent.
-    if (res.ok) {
-      await localDb.importedContents
-        .where('id').equals(row.id)
-        .filter((current) => current.content.updatedAt === row.content.updatedAt)
-        .modify({ synced: 1 });
+    const rejected = data.rejected ?? [];
+    const rejectedIds = new Set(rejected.map((item) => item.eventId));
+    if (rejected.length > 0) {
+      await quarantineEvents(rejected, db);
+      quarantineNote = `${rejected.length} evento(s) apartado(s) en cuarentena: ${rejected[0]!.reason}`;
+    }
+
+    const acknowledged = batch.filter((row) => !rejectedIds.has(row.eventId));
+    if (acknowledged.length > 0) {
+      await db.events.bulkPut(
+        acknowledged.map((row) => ({ ...row, synced: 1 as const, quarantined: false, syncError: undefined }))
+      );
+    }
+
+    if (batch.length < MAX_PUSH_EVENTS && rejected.length === 0) {
+      return { pushed, quarantineNote };
     }
   }
 }
 
-async function pushMedia(): Promise<void> {
-  const rows = await localDb.media.where('synced').equals(0).toArray();
+async function pushImportedContents(db: LocalDbLike, fetchFn: typeof fetch): Promise<void> {
+  const rows = await db.importedContents.where('synced').equals(0).toArray();
   for (const row of rows) {
-    const res = await fetch(`${API_BASE}/api/media/${encodeURIComponent(row.id)}`, {
+    const res = await fetchFn(`${API_BASE}/api/content/imported`, {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify({ content: row.content }),
+    });
+    if (res.ok) {
+      // A later edit may have happened while uploading; only mark the copy that was sent.
+      await db.importedContents
+        .where('id')
+        .equals(row.id)
+        .filter((current) => current.content.updatedAt === row.content.updatedAt)
+        .modify({ synced: 1, syncStatus: 'synced', syncError: undefined });
+      continue;
+    }
+    if (res.status === 401 || res.status === 403) {
+      const msg = await readServerError(res, `Sin autorización del servidor (HTTP ${res.status}).`);
+      throw new SyncHttpError(res.status, msg);
+    }
+    if (res.status >= 400 && res.status < 500) {
+      const fallback =
+        res.status === 413
+          ? 'El texto importado supera el tamaño máximo permitido por el servidor.'
+          : `El servidor rechazó este texto (HTTP ${res.status}).`;
+      const msg = await readServerError(res, fallback);
+      await markImportedContentError(row.id, msg, db);
+      continue;
+    }
+    const msg = await readServerError(res, `Error del servidor al subir el texto (HTTP ${res.status}).`);
+    throw new SyncHttpError(res.status, msg);
+  }
+}
+
+async function pushMedia(db: LocalDbLike, fetchFn: typeof fetch): Promise<void> {
+  const rows = await db.media.where('synced').equals(0).toArray();
+  for (const row of rows) {
+    const res = await fetchFn(`${API_BASE}/api/media/${encodeURIComponent(row.id)}`, {
       method: 'PUT',
       headers: getHeaders(row.mimeType),
       body: row.blob,
     });
-    if (res.ok) await localDb.media.update(row.id, { synced: 1 });
+    if (res.ok) {
+      await db.media.update(row.id, { synced: 1, syncStatus: 'synced', syncError: undefined });
+      continue;
+    }
+    if (res.status === 401 || res.status === 403) {
+      const msg = await readServerError(res, `Sin autorización del servidor (HTTP ${res.status}).`);
+      throw new SyncHttpError(res.status, msg);
+    }
+    if (res.status >= 400 && res.status < 500) {
+      const fallback =
+        res.status === 413
+          ? 'El archivo de audio supera el límite permitido (40 MB).'
+          : res.status === 415
+            ? 'Formato de audio no aceptado por el servidor.'
+            : `El servidor rechazó este audio (HTTP ${res.status}).`;
+      const msg = await readServerError(res, fallback);
+      await markMediaError(row.id, msg, db);
+      continue;
+    }
+    const msg = await readServerError(res, `Error del servidor al subir audio (HTTP ${res.status}).`);
+    throw new SyncHttpError(res.status, msg);
+  }
+}
+
+async function pushPendingDeletes(db: LocalDbLike, fetchFn: typeof fetch): Promise<void> {
+  const rows = await listPendingContentDeletes(db);
+  for (const row of rows) {
+    if (row.syncStatus === 'error') continue;
+    const res = await fetchFn(`${API_BASE}/api/contents/${encodeURIComponent(row.contentId)}`, {
+      method: 'DELETE',
+      headers: getHeaders(null),
+    });
+    if (res.ok || res.status === 404) {
+      await clearPendingContentDelete(row.contentId, db);
+      continue;
+    }
+    if (res.status === 401 || res.status === 403) {
+      const msg = await readServerError(res, `Sin autorización del servidor (HTTP ${res.status}).`);
+      throw new SyncHttpError(res.status, msg);
+    }
+    if (res.status >= 400 && res.status < 500) {
+      const msg = await readServerError(res, `No se pudo borrar el texto en el servidor (HTTP ${res.status}).`);
+      await markPendingDeleteError(row.contentId, msg, db);
+      continue;
+    }
+    const msg = await readServerError(res, `Error del servidor al borrar texto (HTTP ${res.status}).`);
+    throw new SyncHttpError(res.status, msg);
   }
 }
 
 /** Pulls every event created on other devices, page by page. */
-async function pullEvents(languageId: string): Promise<number> {
+async function pullEvents(languageId: string, db: LocalDbLike, fetchFn: typeof fetch): Promise<number> {
   let pulled = 0;
-  let afterSeq = await getLastSeqServer(languageId);
+  let afterSeq = await getLastSeqServer(languageId, db);
   for (let page = 0; page < 1000; page++) {
-    const res = await fetch(
+    const res = await fetchFn(
       `${API_BASE}/api/sync/pull?afterSeq=${afterSeq}&languageId=${encodeURIComponent(languageId)}`,
       { headers: getHeaders(null) }
     );
-    if (!res.ok) throw new Error(`Pull failed: ${res.status}`);
+    if (!res.ok) {
+      const msg = await readServerError(res, `Error del servidor al descargar eventos (HTTP ${res.status}).`);
+      throw new SyncHttpError(res.status, msg);
+    }
     const data = (await res.json()) as SyncPullResponse;
     const events = data.events as LearningEvent[];
-    const stored = await localDb.events.bulkGet(events.map((event) => event.eventId));
+    const stored = await db.events.bulkGet(events.map((event) => event.eventId));
     const fresh = events.filter((_, index) => !stored[index]);
     // Events this device pushed come back with their server sequence number.
-    const acknowledged = events.filter((event, index) => event.seqServer && stored[index] && !stored[index]!.seqServer);
-    await localDb.transaction('rw', localDb.events, async () => {
-      await localDb.events.bulkPut(fresh.map((event) => eventToRow(event, 1)));
-      for (const event of acknowledged) {
-        await localDb.events.update(event.eventId, { seqServer: event.seqServer, synced: 1 });
+    const acknowledged = events.filter(
+      (event, index) => event.seqServer && stored[index] && !stored[index]!.seqServer
+    );
+
+    const writeBatch = async () => {
+      if (fresh.length > 0) {
+        await db.events.bulkPut(fresh.map((event) => eventToRow(event, 1)));
       }
-    });
+      for (const event of acknowledged) {
+        await db.events.update(event.eventId, { seqServer: event.seqServer, synced: 1 });
+      }
+    };
+
+    if (typeof db.transaction === 'function') {
+      await db.transaction('rw', db.events, writeBatch);
+    } else {
+      await writeBatch();
+    }
+
     pulled += fresh.length;
     if (data.latestSeq > afterSeq) {
       afterSeq = data.latestSeq;
-      await setLastSeqServer(languageId, afterSeq);
+      await setLastSeqServer(languageId, afterSeq, db);
     }
     if (!data.hasMore) return pulled;
   }
   return pulled;
 }
 
-async function pullImportedContents(languageId: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/content/imported?languageId=${encodeURIComponent(languageId)}`, {
-    headers: getHeaders(null),
-  });
-  if (!res.ok) return;
+async function pullImportedContents(
+  languageId: string,
+  db: LocalDbLike,
+  fetchFn: typeof fetch
+): Promise<void> {
+  const res = await fetchFn(
+    `${API_BASE}/api/content/imported?languageId=${encodeURIComponent(languageId)}`,
+    { headers: getHeaders(null) }
+  );
+  if (res.status === 401 || res.status === 403) {
+    const msg = await readServerError(res, `Sin autorización del servidor (HTTP ${res.status}).`);
+    throw new SyncHttpError(res.status, msg);
+  }
+  if (!res.ok) {
+    const msg = await readServerError(res, `Error del servidor al descargar textos (HTTP ${res.status}).`);
+    throw new SyncHttpError(res.status, msg);
+  }
   const { items } = (await res.json()) as { items: ContentItem[] };
+  const pendingDeleteIds = new Set((await listPendingContentDeletes(db)).map((row) => row.contentId));
   for (const item of items) {
-    const local = await localDb.importedContents.get(item.id);
+    if (pendingDeleteIds.has(item.id)) continue;
+    const local = await db.importedContents.get(item.id);
     const remoteIsNewer = !local || (item.updatedAt ?? '') > (local.content.updatedAt ?? '');
     if (remoteIsNewer) {
-      await localDb.importedContents.put({
+      await db.importedContents.put({
         id: item.id,
         languageId: item.languageId,
         title: item.title,
         content: item,
         synced: 1,
+        syncStatus: 'synced',
+        syncError: undefined,
         createdAt: item.createdAt ?? new Date().toISOString(),
       });
     }
   }
 }
 
+async function buildSyncResult(
+  languageId: string,
+  db: LocalDbLike,
+  partial: { status: SyncState; pushed: number; pulled: number; lastError: string | null }
+): Promise<SyncResult> {
+  const [pendingCount, quarantinedEvents, failedUploads] = await Promise.all([
+    computePendingCount(db),
+    listQuarantinedEvents(languageId, db),
+    listFailedUploads(languageId, db),
+  ]);
+  return {
+    ...partial,
+    pendingCount,
+    quarantinedCount: quarantinedEvents.length,
+    quarantinedEvents,
+    failedUploadsCount: failedUploads.length,
+    failedUploads,
+  };
+}
+
 /**
  * Conflict-free append-only Event Log sync between local IndexedDB and the API server.
+ * Distinguishes offline network errors from HTTP 401/403 (`unauthorized`) and HTTP 4xx/5xx (`error`).
  */
-export async function syncWithServer(languageId: string): Promise<{
-  status: SyncState;
-  pushed: number;
-  pulled: number;
-  pendingCount: number;
-}> {
-  if (isOffline()) {
-    return { status: 'offline', pushed: 0, pulled: 0, pendingCount: await pendingCount() };
-  }
-  try {
-    const pushed = await pushEvents();
-    await pushMedia();
-    await pushImportedContents();
-    const pulled = await pullEvents(languageId);
-    await pullImportedContents(languageId);
-    return { status: 'synced', pushed, pulled, pendingCount: await pendingCount() };
-  } catch {
-    return { status: 'offline', pushed: 0, pulled: 0, pendingCount: await pendingCount() };
-  }
-}
+export async function syncWithServer(
+  languageId: string,
+  options: SyncOptions = {}
+): Promise<SyncResult> {
+  const db = options.db ?? localDb;
+  const fetchFn = options.fetch ?? fetch;
+  const checkOffline = options.isOffline ?? defaultIsOffline;
 
-async function postJson<T>(path: string, body: unknown, timeoutMs = 30_000): Promise<T | null> {
-  if (isOffline()) return null;
-  try {
-    const res = await fetch(`${API_BASE}${path}`, {
-      method: 'POST',
-      headers: getHeaders(),
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
+  if (checkOffline()) {
+    return buildSyncResult(languageId, db, {
+      status: 'offline',
+      pushed: 0,
+      pulled: 0,
+      lastError: null,
     });
-    if (!res.ok) return null;
-    return (await res.json()) as T;
-  } catch {
-    return null;
+  }
+
+  let pushed = 0;
+  let pulled = 0;
+  let quarantineNote: string | null = null;
+
+  try {
+    const pushOutcome = await pushEvents(db, fetchFn);
+    pushed = pushOutcome.pushed;
+    quarantineNote = pushOutcome.quarantineNote;
+    await pushPendingDeletes(db, fetchFn);
+    await pushMedia(db, fetchFn);
+    await pushImportedContents(db, fetchFn);
+    pulled = await pullEvents(languageId, db, fetchFn);
+    await pullImportedContents(languageId, db, fetchFn);
+
+    return buildSyncResult(languageId, db, {
+      status: 'synced',
+      pushed,
+      pulled,
+      lastError: quarantineNote,
+    });
+  } catch (error) {
+    if (error instanceof SyncHttpError) {
+      const status: SyncState =
+        error.status === 401 || error.status === 403 ? 'unauthorized' : 'error';
+      return buildSyncResult(languageId, db, {
+        status,
+        pushed,
+        pulled,
+        lastError: error.message,
+      });
+    }
+    return buildSyncResult(languageId, db, {
+      status: 'offline',
+      pushed,
+      pulled,
+      lastError: null,
+    });
   }
 }
 
-/** Immediate correction, or `null` when the server cannot be reached (the submission stays queued). */
-export function requestWritingFeedback(req: WritingFeedbackRequest): Promise<WritingFeedback | null> {
-  return postJson<WritingFeedback>('/api/feedback/writing', req);
+/**
+ * Immediate writing correction, or `null` when offline / server temporarily unavailable (submission stays queued).
+ * Throws `ApiClientError` with `isClientError: true` on HTTP 4xx so callers do not misreport client errors as offline.
+ */
+export async function requestWritingFeedback(
+  req: WritingFeedbackRequest,
+  options: RequestOptions = {}
+): Promise<WritingFeedback | null> {
+  const fetchFn = options.fetch ?? fetch;
+  const checkOffline = options.isOffline ?? defaultIsOffline;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_CLIENT_TIMEOUT_MS;
+
+  if (checkOffline()) return null;
+
+  return runWithSlowTimer(async () => {
+    let res: Response;
+    try {
+      res = await fetchFn(`${API_BASE}/api/feedback/writing`, {
+        method: 'POST',
+        headers: getHeaders(),
+        body: JSON.stringify(req),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch {
+      // Network error or timeout: keep queued for retry.
+      return null;
+    }
+
+    if (res.status === 401 || res.status === 403) {
+      const msg = await readServerError(res, 'No tienes autorización para pedir correcciones al servidor.');
+      throw new ApiClientError(msg, {
+        status: res.status,
+        isClientError: true,
+        isUnauthorized: true,
+      });
+    }
+
+    if (res.status >= 400 && res.status < 500) {
+      const msg = await readServerError(
+        res,
+        'La respuesta no se pudo revisar porque supera los límites permitidos (máximo 2000 caracteres).'
+      );
+      throw new ApiClientError(msg, {
+        status: res.status,
+        isClientError: true,
+      });
+    }
+
+    if (!res.ok) {
+      // 5xx transient server failure: keep queued.
+      return null;
+    }
+
+    return (await res.json()) as WritingFeedback;
+  }, options.onSlow, options.slowAfterMs);
 }
 
-export function requestTutorExplanation(req: TutorExplainRequest): Promise<TutorExplanation | null> {
-  return postJson<TutorExplanation>('/api/tutor/explain', req);
+export async function requestTutorExplanation(
+  req: TutorExplainRequest,
+  options: RequestOptions = {}
+): Promise<TutorExplanation | null> {
+  const fetchFn = options.fetch ?? fetch;
+  const checkOffline = options.isOffline ?? defaultIsOffline;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_CLIENT_TIMEOUT_MS;
+
+  if (checkOffline()) return null;
+
+  return runWithSlowTimer(async () => {
+    try {
+      const res = await fetchFn(`${API_BASE}/api/tutor/explain`, {
+        method: 'POST',
+        headers: getHeaders(),
+        body: JSON.stringify(req),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!res.ok) return null;
+      return (await res.json()) as TutorExplanation;
+    } catch {
+      return null;
+    }
+  }, options.onSlow, options.slowAfterMs);
+}
+
+/**
+ * Translates one or more sentences via POST /api/translate (QA-44).
+ * Throws `ApiClientError` distinguishing offline, timeout, unauthorized, and 4xx/5xx failures.
+ */
+export async function requestTranslation(
+  req: TranslateRequest,
+  options: RequestOptions = {}
+): Promise<TranslateResponse> {
+  const fetchFn = options.fetch ?? fetch;
+  const checkOffline = options.isOffline ?? defaultIsOffline;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_CLIENT_TIMEOUT_MS;
+
+  if (checkOffline()) {
+    throw new ApiClientError('Sin conexión: traducir frases necesita conexión con el servidor.', {
+      isOffline: true,
+    });
+  }
+
+  return runWithSlowTimer(async () => {
+    let res: Response;
+    try {
+      res = await fetchFn(`${API_BASE}/api/translate`, {
+        method: 'POST',
+        headers: getHeaders(),
+        body: JSON.stringify(req),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (error) {
+      if (isTimeoutError(error)) {
+        throw new ApiClientError('La traducción tardó demasiado. Inténtalo de nuevo.', {
+          isTimeout: true,
+        });
+      }
+      throw new ApiClientError('No se pudo conectar con el servidor de traducción.', {
+        isOffline: true,
+      });
+    }
+
+    if (res.status === 401 || res.status === 403) {
+      const msg = await readServerError(res, 'No tienes autorización para usar la traducción.');
+      throw new ApiClientError(msg, {
+        status: res.status,
+        isClientError: true,
+        isUnauthorized: true,
+      });
+    }
+
+    if (res.status >= 400 && res.status < 500) {
+      const msg = await readServerError(res, `El servidor rechazó la solicitud de traducción (HTTP ${res.status}).`);
+      throw new ApiClientError(msg, {
+        status: res.status,
+        isClientError: true,
+      });
+    }
+
+    if (!res.ok) {
+      const msg = await readServerError(res, `Error del servidor al traducir (HTTP ${res.status}).`);
+      throw new ApiClientError(msg, { status: res.status });
+    }
+
+    const parsed = TranslateResponseSchema.safeParse(await res.json());
+    if (!parsed.success) {
+      throw new ApiClientError('La respuesta de traducción del servidor no tiene el formato esperado.', {
+        status: res.status,
+      });
+    }
+    return parsed.data;
+  }, options.onSlow, options.slowAfterMs);
 }
 
 export async function importArticleFromUrl(url: string): Promise<ImportUrlResponse | { error: string }> {
-  if (isOffline()) return { error: 'Sin conexión: la importación por URL necesita red.' };
+  if (defaultIsOffline()) return { error: 'Sin conexión: la importación por URL necesita red.' };
   try {
     const res = await fetch(`${API_BASE}/api/import/url`, {
       method: 'POST',
@@ -209,7 +660,7 @@ export async function importArticleFromUrl(url: string): Promise<ImportUrlRespon
 
 /** Audio stored on another device: downloaded once and then kept locally for offline use. */
 export async function downloadMedia(id: string): Promise<Blob | null> {
-  if (isOffline()) return null;
+  if (defaultIsOffline()) return null;
   try {
     const res = await fetch(`${API_BASE}/api/media/${encodeURIComponent(id)}`, { headers: getHeaders(null) });
     if (!res.ok) return null;
@@ -220,6 +671,7 @@ export async function downloadMedia(id: string): Promise<Blob | null> {
       blob,
       size: blob.size,
       synced: 1,
+      syncStatus: 'synced',
       createdAt: new Date().toISOString(),
     });
     return blob;

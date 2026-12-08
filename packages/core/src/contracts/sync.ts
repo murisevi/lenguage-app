@@ -1,7 +1,28 @@
 import { z } from 'zod';
-import type { ContentItem, WritingFeedback } from '../domain/types.ts';
+import type {
+  ContentItem,
+  LearnerPreferences,
+  LearningEvent,
+  SyncedPreferences,
+  WritingFeedback,
+} from '../domain/types.ts';
 
 export const SrsSkillSchema = z.enum(['listening_meaning', 'production_cloze', 'dictation']);
+
+export const SyncedPreferencesSchema = z.object({
+  dailyMinutes: z.number().int().min(5).max(180),
+  maxNewPerDay: z.number().int().min(0).max(50),
+  desiredRetentionReceptive: z.number().min(0.7).max(0.97),
+  desiredRetentionProductive: z.number().min(0.7).max(0.97),
+  explanationLanguage: z.enum(['es', 'en']),
+});
+
+export const LearnerPreferencesSchema = SyncedPreferencesSchema.extend({
+  knownStabilityDays: z.number().min(1).max(365),
+  productionUnlockDays: z.number().min(0).max(365),
+  implicitReviewBoostFactor: z.number().min(0).max(1),
+  implicitReviewCooldownHours: z.number().min(0).max(168),
+});
 
 /** The server accepts at most this many events per push; clients send larger queues in batches. */
 export const MAX_PUSH_EVENTS = 500;
@@ -100,6 +121,31 @@ export const LearningEventSchema = z.discriminatedUnion('kind', [
       sentenceId: z.string().min(1),
       mode: z.enum(['gap', 'sentence']),
       correct: z.boolean(),
+      durationMs: z.number().nonnegative().optional(),
+    }),
+  }),
+  BaseEventSchema.extend({
+    kind: z.literal('number_drill_attempt'),
+    payload: z.object({
+      modeId: z.string().min(1).max(80),
+      correct: z.boolean(),
+      durationMs: z.number().nonnegative(),
+    }),
+  }),
+  BaseEventSchema.extend({
+    kind: z.literal('preferences_updated'),
+    payload: z.object({
+      preferences: SyncedPreferencesSchema.partial(),
+    }),
+  }),
+  BaseEventSchema.extend({
+    kind: z.literal('session_completed'),
+    payload: z.object({
+      mode: z.enum(['standard', 'rescue_2min']),
+      durationMs: z.number().nonnegative(),
+      plannedMinutes: z.number().nonnegative(),
+      blocksDone: z.number().int().nonnegative(),
+      blocksPlanned: z.number().int().nonnegative(),
     }),
   }),
   BaseEventSchema.extend({
@@ -149,10 +195,16 @@ export const SyncPushRequestSchema = z.object({
   events: z.array(LearningEventSchema).max(MAX_PUSH_EVENTS),
 });
 
+export const SyncPushRejectedEventSchema = z.object({
+  eventId: z.string(),
+  reason: z.string(),
+});
+
 export const SyncPushResponseSchema = z.object({
   accepted: z.number().int().nonnegative(),
   duplicates: z.number().int().nonnegative(),
   latestSeq: z.number().int().nonnegative(),
+  rejected: z.array(SyncPushRejectedEventSchema).optional(),
 });
 
 export const SyncPullResponseSchema = z.object({
@@ -260,7 +312,19 @@ export const TutorExplanationSchema = z.object({
   provider: FeedbackProviderSchema,
 });
 
+export const TranslateRequestSchema = z.object({
+  languageId: z.string().min(2),
+  targetLanguage: z.enum(['es', 'en']).default('es'),
+  sentences: z.array(z.string().min(1).max(1000)).min(1).max(100),
+});
+
+export const TranslateResponseSchema = z.object({
+  translations: z.array(z.string().max(1500)),
+  provider: FeedbackProviderSchema,
+});
+
 export type SyncPushRequest = z.infer<typeof SyncPushRequestSchema>;
+export type SyncPushRejectedEvent = z.infer<typeof SyncPushRejectedEventSchema>;
 export type SyncPushResponse = z.infer<typeof SyncPushResponseSchema>;
 export type SyncPullResponse = z.infer<typeof SyncPullResponseSchema>;
 export type WritingFeedbackRequest = z.input<typeof WritingFeedbackRequestSchema>;
@@ -269,6 +333,9 @@ export type WritingFeedbackResponse = WritingFeedback;
 export type TutorExplainRequest = z.input<typeof TutorExplainRequestSchema>;
 export type ParsedTutorExplainRequest = z.infer<typeof TutorExplainRequestSchema>;
 export type TutorExplanation = z.infer<typeof TutorExplanationSchema>;
+export type TranslateRequest = z.input<typeof TranslateRequestSchema>;
+export type ParsedTranslateRequest = z.infer<typeof TranslateRequestSchema>;
+export type TranslateResponse = z.infer<typeof TranslateResponseSchema>;
 export type ImportUrlRequest = z.infer<typeof ImportUrlRequestSchema>;
 export type ImportUrlResponse = z.infer<typeof ImportUrlResponseSchema>;
 
@@ -277,3 +344,6 @@ type Assert<T extends true> = T;
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 export type _WritingFeedbackInSync = Assert<Same<z.infer<typeof WritingFeedbackSchema>, WritingFeedback>>;
 export type _ContentItemFits = Assert<z.infer<typeof ContentItemSchema> extends ContentItem ? true : false>;
+export type _LearningEventInSync = Assert<Same<z.infer<typeof LearningEventSchema>, LearningEvent>>;
+export type _SyncedPreferencesInSync = Assert<Same<z.infer<typeof SyncedPreferencesSchema>, SyncedPreferences>>;
+export type _LearnerPreferencesInSync = Assert<Same<z.infer<typeof LearnerPreferencesSchema>, LearnerPreferences>>;

@@ -4,10 +4,12 @@ import {
   Check,
   Eye,
   EyeOff,
+  Languages,
   Mic,
   Play,
   Plus,
   RotateCcw,
+  Sparkles,
   Square,
   Timer,
   Volume2,
@@ -32,6 +34,9 @@ import type { TutorContext } from '../components/TutorPanel.tsx';
 import { WritingPractice } from '../components/WritingPractice.tsx';
 import { learnerNode, useLearner } from '../state/LearnerProvider.tsx';
 
+const ATTACHED_CLOSING_PUNCT = /^[.,!?:;…)\]}»”"']+$/u;
+const ATTACHED_OPENING_PUNCT = /^[(\[{«“"¿¡]+$/u;
+
 /** Whether each token was preceded by whitespace in the original sentence. */
 const spacingCache = new WeakMap<readonly ContentToken[], boolean[]>();
 function spacing(text: string, tokens: readonly ContentToken[]): boolean[] {
@@ -39,10 +44,24 @@ function spacing(text: string, tokens: readonly ContentToken[]): boolean[] {
   if (cached) return cached;
   let cursor = 0;
   const result = tokens.map((token, index) => {
+    if (index === 0) {
+      const at = text.indexOf(token.surface, cursor);
+      if (at >= 0) cursor = at + token.surface.length;
+      return false;
+    }
+    const prev = tokens[index - 1]!;
     const at = text.indexOf(token.surface, cursor);
-    if (at < 0) return index > 0 && !token.isPunctuation;
+    if (at < 0) {
+      if (token.isPunctuation && ATTACHED_CLOSING_PUNCT.test(token.surface)) return false;
+      if (prev.isPunctuation && ATTACHED_OPENING_PUNCT.test(prev.surface)) return false;
+      return !token.isPunctuation;
+    }
     const spaced = at > 0 && /\s/.test(text[at - 1]!);
     cursor = at + token.surface.length;
+    // Never insert visual space right before closing punctuation (.,!?:;… etc.).
+    if (token.isPunctuation && ATTACHED_CLOSING_PUNCT.test(token.surface)) {
+      return false;
+    }
     return spaced;
   });
   spacingCache.set(tokens, result);
@@ -60,10 +79,13 @@ function ReaderContent({ contentId }: { contentId: string }) {
     allContents,
     nodeMap,
     projection,
+    preferences,
+    remainingNewToday,
     appendEvent,
     enrollNodes,
     completeContentWithImplicitExposures,
     updateImportedContent,
+    translateContentSentences,
   } = useLearner();
 
   const content = useMemo(
@@ -74,6 +96,7 @@ function ReaderContent({ contentId }: { contentId: string }) {
   const [activeIdx, setActiveIdx] = useState(0);
   const [preferSlowRecording, setPreferSlowRecording] = useState(false);
   const [hideText, setHideText] = useState(false);
+  const [revealedSentenceIds, setRevealedSentenceIds] = useState<Set<string>>(new Set());
   const [shadowingMode, setShadowingMode] = useState(false);
   const [showTranslationIds, setShowTranslationIds] = useState<Set<string>>(new Set());
 
@@ -84,9 +107,26 @@ function ReaderContent({ contentId }: { contentId: string }) {
   const [lookedUpIds, setLookedUpIds] = useState<Set<NodeId>>(new Set());
 
   const [completedBanner, setCompletedBanner] = useState<string | null>(null);
+  const [completing, setCompleting] = useState(false);
+  const [completedInVisit, setCompletedInVisit] = useState(false);
   const [editingTimings, setEditingTimings] = useState(false);
 
+  // Seed enrollment notice (QA-07)
+  const [enrollingSeeds, setEnrollingSeeds] = useState(false);
+  const [seedCapNotice, setSeedCapNotice] = useState<string | null>(null);
+  const [deferredSeedIds, setDeferredSeedIds] = useState<NodeId[]>([]);
+
+  // Translation state for imported texts (QA-44)
+  const [translatingAll, setTranslatingAll] = useState(false);
+  const [translatingSentenceId, setTranslatingSentenceId] = useState<string | null>(null);
+  const [translationSlow, setTranslationSlow] = useState(false);
+  const [translationError, setTranslationError] = useState<string | null>(null);
+  const [translationNotice, setTranslationNotice] = useState<string | null>(null);
+
   const startedAtRef = useRef(Date.now());
+  const completingRef = useRef(false);
+  const enrollingSeedsRef = useRef(false);
+  const translatingRef = useRef(false);
   const recordedAudio = useRef<HTMLAudioElement>(null);
   const recorder = useVoiceRecorder();
   const audio = useAudioPlayback();
@@ -103,6 +143,12 @@ function ReaderContent({ contentId }: { contentId: string }) {
     );
   }
 
+  const isImported =
+    content.sourceType === 'imported_article' || content.sourceType === 'imported_podcast';
+  const untranslatedCount = content.sentences.filter(
+    (s) => s.text.trim().length > 0 && !s.translationEs.trim()
+  ).length;
+
   const coverage = computeContentCoverage(content, projection, pack.edges);
   const seedNodes = (content.seedNodeIds ?? [])
     .map((id) => nodeMap.get(id))
@@ -112,9 +158,11 @@ function ReaderContent({ contentId }: { contentId: string }) {
     .map((n) => n.id);
 
   const hasRecording = Boolean(content.audioMediaId);
-  const usesDeviceVoice = content.sentences.some((s) => !s.audioUrl && !s.slowAudioUrl) && !(hasRecording && recording.url);
+  const usesDeviceVoice =
+    content.sentences.some((s) => !s.audioUrl && !s.slowAudioUrl) && !(hasRecording && recording.url);
   const hasAlternativeRecording = content.sentences.some((s) => s.audioUrl && s.slowAudioUrl);
   const micBusy = recorder.isRecording || recorder.isRequesting;
+
   const playSentence = (idx: number, chainNext = false, loop = false) => {
     if (micBusy) return;
     const sentences = content.sentences.slice(idx, chainNext ? undefined : idx + 1);
@@ -122,10 +170,13 @@ function ReaderContent({ contentId }: { contentId: string }) {
     recordedAudio.current?.pause();
     if (idx !== activeIdx) recorder.clearRecording();
     setActiveIdx(idx);
-    audio.play(sentences.map((s) => contentSentenceClip(s, pack.bcp47SpeechTag, recording.url, preferSlowRecording)), {
-      loop,
-      onStart: (offset) => setActiveIdx(idx + offset),
-    });
+    audio.play(
+      sentences.map((s) => contentSentenceClip(s, pack.bcp47SpeechTag, recording.url, preferSlowRecording)),
+      {
+        loop,
+        onStart: (offset) => setActiveIdx(idx + offset),
+      }
+    );
   };
 
   const togglePlayAll = () => {
@@ -136,63 +187,178 @@ function ReaderContent({ contentId }: { contentId: string }) {
     }
   };
 
+  const recordLookedUp = (ids: readonly (NodeId | undefined)[]) => {
+    const valid = ids.filter((id): id is NodeId => Boolean(id) && !id!.startsWith(NON_LEXICAL_PREFIX));
+    if (valid.length === 0) return;
+    setLookedUpIds((prev) => {
+      const next = new Set(prev);
+      for (const id of valid) next.add(id);
+      return next;
+    });
+  };
+
   const handleTokenClick = async (token: ContentToken, sentenceId: string) => {
     const sentence = content.sentences.find((entry) => entry.id === sentenceId);
     const mweNodes = (token.mweIds ?? [])
       .map((id) => nodeMap.get(id))
       .filter((n): n is KnowledgeNode => Boolean(n));
 
-    // Seed dialogues leave names and a few words outside the lexicon without a node.
-    const isName = !token.nodeId && /^\p{Lu}/u.test(token.surface);
+    const properNameNote = pack.properNames?.[token.surface];
+    const isName =
+      Boolean(properNameNote) || (!token.nodeId && /^\p{Lu}/u.test(token.surface));
+
     if (token.isNonLexical || isName) {
-      // Proper names and figures: shown for reference, outside coverage and review.
+      const isNumber = /\p{N}/u.test(token.surface) && !properNameNote;
       setInspectedNode({
         id: `${NON_LEXICAL_PREFIX}${token.surface}`,
         languageId: pack.id,
         kind: 'lemma',
         canonicalKey: token.surface,
         display: token.surface,
-        glossEs: /\p{N}/u.test(token.surface) ? 'Cifra' : 'Nombre propio',
+        glossEs: properNameNote
+          ? `Nombre propio · ${properNameNote}`
+          : isNumber
+            ? 'Cifra'
+            : 'Nombre propio',
         partOfSpeech: 'no cuenta en la cobertura',
       });
+      // Still track any MWEs associated with this token
+      recordLookedUp(token.mweIds ?? []);
     } else {
       const nodeId = token.nodeId ?? learnerDefinedNodeId(pack.id, token.surface);
-      const node = nodeMap.get(nodeId) ?? learnerNode(pack, nodeId, token.surface.toLowerCase(), sentence?.text);
+      const existingNode = nodeMap.get(nodeId);
+      const node =
+        existingNode ??
+        {
+          ...learnerNode(pack, nodeId, token.surface.toLowerCase(), sentence?.text),
+          partOfSpeech:
+            content.sourceType === 'seed_dialogue'
+              ? 'fuera del glosario inicial'
+              : 'palabra de un texto importado',
+        };
       setInspectedNode(node);
+
+      // QA-06: Track the inspected word AND its expressions immediately as looked-up.
+      recordLookedUp([node.id, ...(token.mweIds ?? [])]);
+
       // Log pure consultation (addedToSrs = false -> NEVER auto-penalizes!)
       void appendEvent({
         kind: 'node_lookup',
         payload: { nodeId: node.id, contentId: content.id, sentenceId, addedToSrs: false },
       });
     }
+
     setInspectedMwes(mweNodes);
     setInspectedSentenceId(sentenceId);
-    setTutorContext(sentence ? {
-      sentence: sentence.text,
-      translationEs: sentence.translationEs || undefined,
-      focus: token.surface,
-      focusNodeId: token.nodeId,
-    } : undefined);
+    setTutorContext(
+      sentence
+        ? {
+            sentence: sentence.text,
+            translationEs: sentence.translationEs || undefined,
+            focus: token.surface,
+            focusNodeId: token.nodeId,
+          }
+        : undefined
+    );
   };
 
   const handleComplete = async () => {
-    const durationMs = Math.max(30_000, Date.now() - startedAtRef.current);
-    const mode = shadowingMode
-      ? 'shadowing'
-      : projection.completedContentIds.has(content.id)
-        ? 'fluency'
-        : 'input';
+    if (completingRef.current || completedInVisit) return;
+    completingRef.current = true;
+    setCompleting(true);
+    try {
+      const durationMs = Math.max(30_000, Date.now() - startedAtRef.current);
+      const mode = shadowingMode
+        ? 'shadowing'
+        : projection.completedContentIds.has(content.id)
+          ? 'fluency'
+          : 'input';
 
-    const { implicitCount } = await completeContentWithImplicitExposures({
-      content,
-      mode,
-      durationMs,
-      lookedUpNodeIds: lookedUpIds,
-    });
+      const { implicitCount } = await completeContentWithImplicitExposures({
+        content,
+        mode,
+        durationMs,
+        lookedUpNodeIds: lookedUpIds,
+      });
 
-    setCompletedBanner(
-      `Registrado en «${mode === 'input' ? 'Comprender' : 'Fluidez'}» · ${implicitCount} nodos recibieron exposición implícita en tu modelo.`
-    );
+      setCompletedInVisit(true);
+      setCompletedBanner(
+        `Registrado en «${mode === 'input' ? 'Comprender' : 'Fluidez'}» · ${implicitCount} palabras reforzadas en tu memoria.`
+      );
+    } finally {
+      completingRef.current = false;
+      setCompleting(false);
+    }
+  };
+
+  const handleEnrollSeeds = async (ids: NodeId[], respectDailyCap: boolean) => {
+    if (enrollingSeedsRef.current || ids.length === 0) return;
+    enrollingSeedsRef.current = true;
+    setEnrollingSeeds(true);
+    setSeedCapNotice(null);
+    try {
+      const res = await enrollNodes(ids, 'listening_meaning', 'seed', { respectDailyCap });
+      if (res.deferred.length > 0) {
+        setDeferredSeedIds(res.deferred);
+        if (res.enrolled.length > 0) {
+          setSeedCapNotice(
+            `Se añadieron ${res.enrolled.length} palabras al repaso; ${res.deferred.length} quedan para mañana por tu límite diario (${preferences.maxNewPerDay}/día).`
+          );
+        } else {
+          setSeedCapNotice(
+            `Has alcanzado tu límite de ${preferences.maxNewPerDay} palabras nuevas hoy.`
+          );
+        }
+      } else {
+        setDeferredSeedIds([]);
+      }
+    } finally {
+      enrollingSeedsRef.current = false;
+      setEnrollingSeeds(false);
+    }
+  };
+
+  const handleTranslate = async (sentenceIds?: string[]) => {
+    if (translatingRef.current) return;
+    translatingRef.current = true;
+    setTranslationError(null);
+    setTranslationNotice(null);
+    setTranslationSlow(false);
+    if (sentenceIds && sentenceIds.length === 1) {
+      setTranslatingSentenceId(sentenceIds[0]!);
+    } else {
+      setTranslatingAll(true);
+    }
+
+    try {
+      const res = await translateContentSentences(content.id, sentenceIds, {
+        onSlow: () => setTranslationSlow(true),
+      });
+      if (sentenceIds && sentenceIds.length > 0) {
+        setShowTranslationIds((prev) => {
+          const next = new Set(prev);
+          for (const id of sentenceIds) next.add(id);
+          return next;
+        });
+      } else if (res.translatedCount > 0) {
+        setTranslationNotice(
+          res.translatedCount === 1
+            ? '1 frase traducida y guardada en este dispositivo.'
+            : `${res.translatedCount} frases traducidas y guardadas en este dispositivo.`
+        );
+      }
+    } catch (error) {
+      setTranslationError(
+        error instanceof Error
+          ? error.message
+          : 'No se pudieron traducir las frases. Comprueba la conexión o la configuración del servidor.'
+      );
+    } finally {
+      translatingRef.current = false;
+      setTranslatingAll(false);
+      setTranslatingSentenceId(null);
+      setTranslationSlow(false);
+    }
   };
 
   return (
@@ -216,10 +382,34 @@ function ReaderContent({ contentId }: { contentId: string }) {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {isImported && untranslatedCount > 0 && (
+            <button
+              type="button"
+              disabled={translatingAll || Boolean(translatingSentenceId)}
+              onClick={() => void handleTranslate()}
+              className="inline-flex h-10 items-center gap-1.5 rounded-full border border-[var(--ink)] bg-[var(--warm)] px-3.5 text-xs font-bold text-[var(--ink)] transition disabled:opacity-50"
+            >
+              {translatingAll ? (
+                <Sparkles className="h-4 w-4 animate-pulse" />
+              ) : (
+                <Languages className="h-4 w-4" />
+              )}
+              {translatingAll
+                ? translationSlow
+                  ? 'Tardando…'
+                  : 'Traduciendo…'
+                : 'Traducir frases'}
+            </button>
+          )}
+
           <button
             type="button"
-            onClick={() => setHideText((v) => !v)}
+            aria-pressed={hideText}
+            onClick={() => {
+              setRevealedSentenceIds(new Set());
+              setHideText((v) => !v);
+            }}
             className={`inline-flex h-10 items-center gap-1.5 rounded-full border px-3.5 text-xs font-bold transition ${
               hideText
                 ? 'border-[var(--ink)] bg-[var(--ink)] text-white'
@@ -250,6 +440,26 @@ function ReaderContent({ contentId }: { contentId: string }) {
         </div>
       </header>
 
+      {(translationError || translationNotice || (translationSlow && (translatingAll || translatingSentenceId))) && (
+        <div className="flex flex-col gap-1">
+          {translationSlow && (translatingAll || translatingSentenceId) && (
+            <p role="status" className="text-xs text-[var(--muted)]">
+              La traducción está tardando más de lo normal…
+            </p>
+          )}
+          {translationNotice && (
+            <p role="status" className="rounded-2xl bg-[var(--warm)] px-4 py-2 text-xs font-semibold text-[var(--ink)]">
+              {translationNotice}
+            </p>
+          )}
+          {translationError && (
+            <p role="alert" className="rounded-2xl border border-[var(--strand-output)]/40 bg-[var(--strand-output)]/10 px-4 py-2 text-xs font-semibold text-[var(--ink)]">
+              {translationError}
+            </p>
+          )}
+        </div>
+      )}
+
       {/* Audio Bar */}
       <div className="flex flex-wrap items-center gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3">
         <button
@@ -277,12 +487,15 @@ function ReaderContent({ contentId }: { contentId: string }) {
         {hasAlternativeRecording && (
           <label className="flex min-h-11 flex-wrap items-center gap-2 text-xs font-semibold">
             Versión de audio
-            <select className="min-h-10 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-2"
+            <select
+              className="min-h-10 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-2"
               value={preferSlowRecording ? 'careful' : 'normal'}
-              disabled={micBusy} onChange={(event) => {
+              disabled={micBusy}
+              onChange={(event) => {
                 audio.stop();
                 setPreferSlowRecording(event.target.value === 'careful');
-              }}>
+              }}
+            >
               <option value="normal">Ritmo normal</option>
               <option value="careful">Ritmo cuidado</option>
             </select>
@@ -358,24 +571,45 @@ function ReaderContent({ contentId }: { contentId: string }) {
                 Vocabulario clave de esta unidad ({seedNodes.length})
               </h2>
               <p className="text-xs text-[var(--muted)]">
-                En etapa A0 conviene activar estos nodos antes o después de escuchar el diálogo.
+                Conviene añadir estas palabras al repaso antes o después de escuchar el diálogo.
+                {' '}
+                {remainingNewToday > 0
+                  ? `Quedan ${remainingNewToday} nuevas en tu cuota de hoy.`
+                  : `Límite diario (${preferences.maxNewPerDay}) alcanzado hoy.`}
               </p>
             </div>
             <button
               type="button"
-              onClick={() => void enrollNodes(unenrolledSeedIds, 'listening_meaning', 'seed')}
-              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[var(--ink)] px-3.5 text-xs font-bold text-white"
+              disabled={enrollingSeeds}
+              onClick={() => void handleEnrollSeeds(unenrolledSeedIds, true)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[var(--ink)] px-3.5 text-xs font-bold text-white disabled:opacity-50"
             >
               <Plus className="h-3.5 w-3.5" />
-              Activar {unenrolledSeedIds.length} en repaso
+              Añadir {unenrolledSeedIds.length} al repaso
             </button>
           </div>
+          {seedCapNotice && (
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[var(--surface)] px-3 py-2 text-xs">
+              <span>{seedCapNotice}</span>
+              {deferredSeedIds.length > 0 && (
+                <button
+                  type="button"
+                  disabled={enrollingSeeds}
+                  onClick={() => void handleEnrollSeeds(deferredSeedIds, false)}
+                  className="rounded-full border border-[var(--ink)] px-2.5 py-1 font-bold disabled:opacity-50"
+                >
+                  Añadir igualmente
+                </button>
+              )}
+            </div>
+          )}
           <div className="mt-2.5 flex flex-wrap gap-1.5">
             {seedNodes.map((n) => (
               <button
                 key={n.id}
                 type="button"
                 onClick={() => {
+                  recordLookedUp([n.id]);
                   setInspectedNode(n);
                   setInspectedMwes([]);
                   setTutorContext(undefined);
@@ -398,6 +632,10 @@ function ReaderContent({ contentId }: { contentId: string }) {
           {content.sentences.map((sentence, idx) => {
             const isActive = idx === activeIdx;
             const showTrans = showTranslationIds.has(sentence.id);
+            const isSentenceHidden = hideText && !revealedSentenceIds.has(sentence.id);
+            const spaces = spacing(sentence.text, sentence.tokens);
+            const isTranslatingThis = translatingSentenceId === sentence.id;
+
             return (
               <div
                 key={sentence.id}
@@ -423,23 +661,28 @@ function ReaderContent({ contentId }: { contentId: string }) {
                   </button>
 
                   <div className="min-w-0 flex-1">
-                    {hideText ? (
+                    {isSentenceHidden ? (
                       <button
                         type="button"
-                        onClick={() => setHideText(false)}
-                        className="rounded-xl border border-dashed border-[var(--ink)]/30 px-3 py-2 text-xs font-semibold text-[var(--muted)]"
+                        onClick={() =>
+                          setRevealedSentenceIds((prev) => new Set([...prev, sentence.id]))
+                        }
+                        className="rounded-xl border border-dashed border-[var(--ink)]/30 px-3 py-2 text-left text-xs font-semibold text-[var(--muted)] hover:border-[var(--ink)]"
                       >
-                        Texto oculto (escucha primero · toca para revelar)
+                        Frase oculta (escucha primero · toca para ver solo esta frase)
                       </button>
                     ) : (
                       <p lang={pack.id} className="text-lg leading-relaxed font-medium">
-                        {sentence.tokens.map((tok, tIdx, all) => {
-                          const spaceBefore = spacing(sentence.text, all)[tIdx] ? ' ' : '';
+                        {sentence.tokens.map((tok, tIdx) => {
+                          const spaceBefore = spaces[tIdx] ? ' ' : '';
                           if (tok.isPunctuation) {
                             return <span key={tIdx}>{spaceBefore}{tok.surface}</span>;
                           }
-                          const isNewWord = Boolean(tok.nodeId && isLearnerDefinedNodeId(tok.nodeId)
-                            && (projection.nodes.get(tok.nodeId)?.status ?? 'unseen') === 'unseen');
+                          const isNewWord = Boolean(
+                            tok.nodeId &&
+                              isLearnerDefinedNodeId(tok.nodeId) &&
+                              (projection.nodes.get(tok.nodeId)?.status ?? 'unseen') === 'unseen'
+                          );
                           const hasMwe = (tok.mweIds?.length ?? 0) > 0;
                           const isSelected =
                             inspectedNode?.id &&
@@ -452,9 +695,9 @@ function ReaderContent({ contentId }: { contentId: string }) {
                               <button
                                 type="button"
                                 onClick={() => void handleTokenClick(tok, sentence.id)}
-                                className={`rounded-md px-0.5 transition ${
+                                className={`inline rounded px-0 py-0.5 align-baseline transition ${
                                   isSelected
-                                    ? 'bg-[var(--surface)] ring-2 ring-[var(--ink)]'
+                                    ? 'bg-[var(--surface)] ring-2 ring-[var(--ink)] ring-offset-1'
                                     : hasMwe
                                       ? 'underline decoration-[var(--strand-study)] decoration-2 underline-offset-4 hover:bg-[var(--warm)]'
                                       : isNewWord
@@ -470,24 +713,55 @@ function ReaderContent({ contentId }: { contentId: string }) {
                       </p>
                     )}
 
-                    {sentence.translationEs && <div className="mt-2 flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setShowTranslationIds((prev) => {
-                            const next = new Set(prev);
-                            if (next.has(sentence.id)) next.delete(sentence.id);
-                            else next.add(sentence.id);
-                            return next;
-                          })
-                        }
-                        className="rounded-full bg-[var(--bg)] px-3 py-1 text-xs font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
-                      >
-                        {showTrans ? 'Ocultar traducción' : 'Ver traducción'}
-                      </button>
-                    </div>}
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      {hideText && !isSentenceHidden && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRevealedSentenceIds((prev) => {
+                              const next = new Set(prev);
+                              next.delete(sentence.id);
+                              return next;
+                            })
+                          }
+                          className="rounded-full bg-[var(--bg)] px-3 py-1 text-xs font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
+                        >
+                          Ocultar frase
+                        </button>
+                      )}
 
-                    {showTrans && (
+                      {sentence.translationEs ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setShowTranslationIds((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(sentence.id)) next.delete(sentence.id);
+                              else next.add(sentence.id);
+                              return next;
+                            })
+                          }
+                          className="rounded-full bg-[var(--bg)] px-3 py-1 text-xs font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
+                        >
+                          {showTrans ? 'Ocultar traducción' : 'Ver traducción'}
+                        </button>
+                      ) : (
+                        isImported &&
+                        sentence.text.trim() && (
+                          <button
+                            type="button"
+                            disabled={translatingAll || Boolean(translatingSentenceId)}
+                            onClick={() => void handleTranslate([sentence.id])}
+                            className="inline-flex items-center gap-1 rounded-full bg-[var(--bg)] px-3 py-1 text-xs font-semibold text-[var(--muted)] hover:text-[var(--ink)] disabled:opacity-50"
+                          >
+                            <Languages className="h-3.5 w-3.5" />
+                            {isTranslatingThis ? 'Traduciendo…' : 'Traducir'}
+                          </button>
+                        )
+                      )}
+                    </div>
+
+                    {showTrans && sentence.translationEs && (
                       <p className="mt-2 text-sm text-[var(--muted)]">{sentence.translationEs}</p>
                     )}
                   </div>
@@ -500,16 +774,21 @@ function ReaderContent({ contentId }: { contentId: string }) {
           <div className="flex flex-col gap-2 pt-2">
             <button
               type="button"
+              disabled={completing || completedInVisit}
               onClick={() => void handleComplete()}
-              className="flex h-13 items-center justify-center gap-2 rounded-full bg-[var(--ink)] text-sm font-bold text-white transition hover:opacity-90"
+              className="flex h-13 items-center justify-center gap-2 rounded-full bg-[var(--ink)] text-sm font-bold text-white transition hover:opacity-90 disabled:opacity-50"
             >
               <Check className="h-4 w-4" />
-              {shadowingMode
-                ? 'Terminar práctica de shadowing'
-                : 'Marcar como completada (+ repasos implícitos)'}
+              {completing
+                ? 'Guardando…'
+                : completedInVisit
+                  ? 'Completada en esta visita'
+                  : shadowingMode
+                    ? 'Terminar práctica de shadowing'
+                    : 'Marcar como completada'}
             </button>
             {completedBanner && (
-              <p className="rounded-2xl bg-[var(--warm)] px-4 py-2.5 text-xs font-semibold text-[var(--ink)]">
+              <p role="status" className="rounded-2xl bg-[var(--warm)] px-4 py-2.5 text-xs font-semibold text-[var(--ink)]">
                 {completedBanner}
               </p>
             )}
@@ -539,28 +818,30 @@ function ReaderContent({ contentId }: { contentId: string }) {
               sentenceId={inspectedSentenceId}
               onClose={() => setInspectedNode(null)}
               onSelectNode={(n) => {
+                recordLookedUp([n.id]);
                 setInspectedNode(n);
-                setTutorContext((previous) => previous && {
-                  ...previous,
-                  focus: n.kind === 'mwe' ? n.display.replace(/[…?!.]+$/u, '') : previous.focus,
-                  focusNodeId: n.id,
-                });
+                setTutorContext(
+                  (previous) =>
+                    previous && {
+                      ...previous,
+                      focus: n.kind === 'mwe' ? n.display.replace(/[…?!.]+$/u, '') : previous.focus,
+                      focusNodeId: n.id,
+                    }
+                );
               }}
-              onAddedToSrs={(nodeId) =>
-                setLookedUpIds((prev) => new Set([...prev, nodeId]))
-              }
+              onAddedToSrs={(nodeId) => recordLookedUp([nodeId])}
               tutor={tutorContext}
             />
           ) : (
             <div className="hidden rounded-3xl border border-dashed border-[var(--border)] bg-[var(--surface)] p-5 text-xs text-[var(--muted)] md:block">
               <p className="font-display text-base font-extrabold text-[var(--ink)]">
-                Inspector léxico y fonético
+                Ficha de palabras y pronunciación
               </p>
               <p className="mt-1 leading-relaxed">
-                Toca cualquier palabra o expresión subrayada en verde para ver su IPA, pistas de articulación reales, descomposición de compuestos y notas gramaticales.
+                Toca cualquier palabra o expresión subrayada en verde para ver su pronunciación (IPA), pistas de sonido, descomposición de compuestos y notas gramaticales.
               </p>
               <p className="mt-2 font-semibold text-[var(--ink)]">
-                Consultar una palabra nunca penaliza tu FSRS.
+                Consultar una palabra nunca penaliza tu repaso.
               </p>
             </div>
           )}

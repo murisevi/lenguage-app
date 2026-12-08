@@ -9,25 +9,60 @@ import {
 } from 'ts-fsrs';
 import {
   DEFAULT_LEARNER_PREFERENCES,
+  SYNCED_PREFERENCE_KEYS,
   type CardKey,
+  type ContentId,
   type ContrastStats,
+  type DayActivity,
   type LearnerPreferences,
   type LearnerProjection,
   type LearnerStage,
   type LearningEvent,
+  type MasteryLevelCounts,
   type NodeId,
   type NodeProgress,
   type SrsCardState,
   type SrsSkill,
   type Strand,
+  type SyncedPreferences,
   type WritingFeedback,
 } from '../domain/types.ts';
 
+const MS_PER_MINUTE = 60_000;
 const MS_PER_HOUR = 3_600_000;
 const MS_PER_DAY = 86_400_000;
+const LEARNED_STABILITY_DAYS = 7;
+
+export interface ProjectLearnerOptions {
+  /**
+   * Offset from UTC in minutes, matching `Date.prototype.getTimezoneOffset()`
+   * (e.g. `-60` for UTC+1 / CET, `-120` for UTC+2 / CEST). Defaults to `now.getTimezoneOffset()`.
+   */
+  timeZoneOffsetMinutes?: number;
+}
 
 export function makeCardKey(nodeId: NodeId, skill: SrsSkill): CardKey {
   return `${nodeId}::${skill}`;
+}
+
+function dayNumToKey(dayNum: number): string {
+  const date = new Date(dayNum * MS_PER_DAY);
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(date.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/** Converts a timestamp into a local calendar day key (`YYYY-MM-DD`). */
+export function toLocalDayKey(
+  dateOrMs: Date | number,
+  timeZoneOffsetMinutes?: number
+): string {
+  const ms = typeof dateOrMs === 'number' ? dateOrMs : dateOrMs.getTime();
+  const offsetMinutes =
+    timeZoneOffsetMinutes ?? (typeof dateOrMs === 'number' ? new Date(ms).getTimezoneOffset() : dateOrMs.getTimezoneOffset());
+  const dayNum = Math.floor((ms - offsetMinutes * MS_PER_MINUTE) / MS_PER_DAY);
+  return dayNumToKey(dayNum);
 }
 
 export function createSchedulerForSkill(skill: SrsSkill, prefs: LearnerPreferences): FSRS {
@@ -135,39 +170,76 @@ function getOrCreateNodeProgress(
   return np;
 }
 
-function isSameUtcDay(a: Date, b: Date): boolean {
-  return (
-    a.getUTCFullYear() === b.getUTCFullYear() &&
-    a.getUTCMonth() === b.getUTCMonth() &&
-    a.getUTCDate() === b.getUTCDate()
-  );
+interface CardTimeCache {
+  dueMs: number;
+  lastReviewMs: number;
+  lastImplicitMs: number;
 }
 
 /**
  * Pure, deterministic Event Sourcing projection.
  * Replays an append-only list of LearningEvents to produce the full learner model,
- * FSRS-6 card states, implicit review boosts, strand balances, and stage.
+ * FSRS-6 card states, implicit review boosts, strand balances, local day activity, and stage.
  */
 export function projectLearnerState(
   events: readonly LearningEvent[],
   prefs: LearnerPreferences = DEFAULT_LEARNER_PREFERENCES,
-  now: Date = new Date()
+  now: Date = new Date(),
+  options: ProjectLearnerOptions = {}
 ): LearnerProjection {
-  const sorted = [...events].sort((a, b) => {
-    const timeDiff = Date.parse(a.createdAt) - Date.parse(b.createdAt);
-    if (timeDiff !== 0) return timeDiff;
-    return a.eventId.localeCompare(b.eventId);
-  });
+  // Single pass to parse timestamps and detect whether sorting is needed (avoids O(N log N) Date.parse calls).
+  const ordered = new Array<{ event: LearningEvent; ms: number }>(events.length);
+  let isSorted = true;
+  let prevMs = -Infinity;
+  let prevId = '';
+  for (let i = 0; i < events.length; i++) {
+    const event = events[i]!;
+    const ms = Date.parse(event.createdAt);
+    ordered[i] = { event, ms };
+    if (ms < prevMs || (ms === prevMs && event.eventId < prevId)) {
+      isSorted = false;
+    }
+    prevMs = ms;
+    prevId = event.eventId;
+  }
 
-  const receptiveScheduler = createSchedulerForSkill('listening_meaning', prefs);
-  const productiveScheduler = createSchedulerForSkill('production_cloze', prefs);
+  if (!isSorted) {
+    ordered.sort((a, b) => {
+      const diff = a.ms - b.ms;
+      if (diff !== 0) return diff;
+      return a.event.eventId < b.event.eventId ? -1 : a.event.eventId > b.event.eventId ? 1 : 0;
+    });
+  }
+
+  // Overlay synced preferences chronologically (latest value per field wins) so every device
+  // projects the exact same FSRS schedule regardless of stale local defaults.
+  const syncedPreferences: Partial<SyncedPreferences> = {};
+  for (let i = 0; i < ordered.length; i++) {
+    const event = ordered[i]!.event;
+    if (event.kind === 'preferences_updated') {
+      const patch = event.payload.preferences;
+      for (const key of SYNCED_PREFERENCE_KEYS) {
+        const value = patch[key];
+        if (value !== undefined) {
+          (syncedPreferences as Record<string, unknown>)[key] = value;
+        }
+      }
+    }
+  }
+  const effectivePreferences: LearnerPreferences = { ...prefs, ...syncedPreferences };
+
+  const receptiveScheduler = createSchedulerForSkill('listening_meaning', effectivePreferences);
+  const productiveScheduler = createSchedulerForSkill('production_cloze', effectivePreferences);
   const getScheduler = (skill: SrsSkill) =>
     skill === 'listening_meaning' ? receptiveScheduler : productiveScheduler;
 
   const cards = new Map<CardKey, SrsCardState>();
+  const cardTimes = new Map<CardKey, CardTimeCache>();
+  const lastReviewDayByCard = new Map<CardKey, number>();
   const nodes = new Map<NodeId, NodeProgress>();
   const contrasts = new Map<string, ContrastStats>();
-  const completedContentIds = new Set<string>();
+  const completedContentIds = new Set<ContentId>();
+  const contentLastCompletedAt = new Map<ContentId, string>();
   const weeklyMinutesByStrand: Record<Strand, number> = {
     input: 0,
     study: 0,
@@ -178,21 +250,63 @@ export function projectLearnerState(
   const feedbackBySubmission = new Map<string, WritingFeedback>();
   const customNodes: LearnerProjection['customNodes'] = new Map();
 
+  const offsetMinutes = options.timeZoneOffsetMinutes ?? now.getTimezoneOffset();
+  const offsetMs = offsetMinutes * MS_PER_MINUTE;
+  const nowMs = now.getTime();
+  const todayDayNum = Math.floor((nowMs - offsetMs) / MS_PER_DAY);
+  const dayKeyCache = new Map<number, string>();
+  const getDayKey = (dayNum: number): string => {
+    let key = dayKeyCache.get(dayNum);
+    if (!key) {
+      key = dayNumToKey(dayNum);
+      dayKeyCache.set(dayNum, key);
+    }
+    return key;
+  };
+  const todayKey = getDayKey(todayDayNum);
+
+  const activityByDayNum = new Map<number, DayActivity>();
+  const getOrCreateDayActivity = (dayNum: number): DayActivity => {
+    let entry = activityByDayNum.get(dayNum);
+    if (!entry) {
+      entry = {
+        dayKey: getDayKey(dayNum),
+        minutes: 0,
+        sessionsCompleted: 0,
+        standardSessionsCompleted: 0,
+        sessionMinutes: 0,
+      };
+      activityByDayNum.set(dayNum, entry);
+    }
+    return entry;
+  };
+
   let monthlyMinutesInApp = 0;
   let monthlyMinutesExternal = 0;
   let totalReviews = 0;
   let passedReviews = 0;
+  let retentionSampleSize = 0;
+  let retentionPassed = 0;
   let newEnrolledToday = 0;
 
-  const sevenDaysAgoMs = now.getTime() - 7 * MS_PER_DAY;
-  const thirtyDaysAgoMs = now.getTime() - 30 * MS_PER_DAY;
+  const sevenDaysAgoMs = nowMs - 7 * MS_PER_DAY;
+  const thirtyDaysAgoMs = nowMs - 30 * MS_PER_DAY;
+  const futureCutoffMs = nowMs + MS_PER_HOUR;
+  const cooldownMs = effectivePreferences.implicitReviewCooldownHours * MS_PER_HOUR;
 
-  const creditMinutes = (eventMs: number, strand: Strand, minutes: number, isExternal = false) => {
+  const creditMinutes = (
+    eventMs: number,
+    dayNum: number,
+    strand: Strand,
+    minutes: number,
+    isExternal = false
+  ) => {
     if (minutes <= 0) return;
-    if (eventMs >= sevenDaysAgoMs && eventMs <= now.getTime() + MS_PER_HOUR) {
+    getOrCreateDayActivity(dayNum).minutes += minutes;
+    if (eventMs >= sevenDaysAgoMs && eventMs <= futureCutoffMs) {
       weeklyMinutesByStrand[strand] += minutes;
     }
-    if (eventMs >= thirtyDaysAgoMs && eventMs <= now.getTime() + MS_PER_HOUR) {
+    if (eventMs >= thirtyDaysAgoMs && eventMs <= futureCutoffMs) {
       if (isExternal) {
         monthlyMinutesExternal += minutes;
       } else {
@@ -201,9 +315,14 @@ export function projectLearnerState(
     }
   };
 
-  for (const event of sorted) {
-    const eventDate = new Date(event.createdAt);
-    const eventMs = eventDate.getTime();
+  const setCardWithTimes = (key: CardKey, card: SrsCardState, dueMs: number, lastReviewMs: number, lastImplicitMs: number) => {
+    cards.set(key, card);
+    cardTimes.set(key, { dueMs, lastReviewMs, lastImplicitMs });
+  };
+
+  for (let i = 0; i < ordered.length; i++) {
+    const { event, ms: eventMs } = ordered[i]!;
+    const dayNum = Math.floor((eventMs - offsetMs) / MS_PER_DAY);
 
     switch (event.kind) {
       case 'card_enrolled': {
@@ -211,8 +330,9 @@ export function projectLearnerState(
         const key = makeCardKey(nodeId, skill);
         getOrCreateNodeProgress(nodes, nodeId);
         if (!cards.has(key)) {
-          cards.set(key, createInitialCardState(nodeId, skill, eventDate));
-          if (skill === 'listening_meaning' && isSameUtcDay(eventDate, now)) {
+          const initial = createInitialCardState(nodeId, skill, new Date(eventMs));
+          setCardWithTimes(key, initial, eventMs, 0, 0);
+          if (skill === 'listening_meaning' && dayNum === todayDayNum) {
             newEnrolledToday += 1;
           }
         }
@@ -224,20 +344,37 @@ export function projectLearnerState(
         const key = makeCardKey(nodeId, skill);
         getOrCreateNodeProgress(nodes, nodeId);
 
+        const eventDate = new Date(eventMs);
         const existing = cards.get(key) ?? createInitialCardState(nodeId, skill, eventDate);
+        const existingTimes = cardTimes.get(key);
         const scheduler = getScheduler(skill);
         // Clean binary Pass/Fail grading (Again vs Good) for optimal FSRS calibration
         const rating = passed ? Rating.Good : Rating.Again;
         const nextResult = scheduler.next(toFsrsCard(existing), eventDate, rating);
         const updated = fromFsrsCard(nodeId, skill, nextResult.card, existing);
-        cards.set(key, updated);
+        setCardWithTimes(
+          key,
+          updated,
+          nextResult.card.due.getTime(),
+          nextResult.card.last_review ? nextResult.card.last_review.getTime() : (existingTimes?.lastReviewMs ?? 0),
+          existingTimes?.lastImplicitMs ?? 0
+        );
 
         totalReviews += 1;
         if (passed) passedReviews += 1;
 
-        const reviewMin = Math.min(Math.max(latencyMs / 60_000, 0.15), 2.0);
+        // Exclude initial reviews and same-day re-reviews so observed retention is not inflated.
+        const prevReviewDay = lastReviewDayByCard.get(key);
+        if (prevReviewDay !== undefined && dayNum > prevReviewDay) {
+          retentionSampleSize += 1;
+          if (passed) retentionPassed += 1;
+        }
+        lastReviewDayByCard.set(key, dayNum);
+
+        const reviewMin = Math.min(Math.max(latencyMs / MS_PER_MINUTE, 0.15), 2.0);
         creditMinutes(
           eventMs,
+          dayNum,
           skill === 'listening_meaning' ? 'study' : 'output',
           reviewMin
         );
@@ -245,11 +382,12 @@ export function projectLearnerState(
         // Automatically unlock production card once receptive stability reaches threshold
         if (
           skill === 'listening_meaning' &&
-          updated.stability >= prefs.productionUnlockDays
+          updated.stability >= effectivePreferences.productionUnlockDays
         ) {
           const prodKey = makeCardKey(nodeId, 'production_cloze');
           if (!cards.has(prodKey)) {
-            cards.set(prodKey, createInitialCardState(nodeId, 'production_cloze', eventDate));
+            const prodCard = createInitialCardState(nodeId, 'production_cloze', eventDate);
+            setCardWithTimes(prodKey, prodCard, eventMs, 0, 0);
           }
         }
         break;
@@ -266,22 +404,18 @@ export function projectLearnerState(
           const key = makeCardKey(nodeId, 'listening_meaning');
           const existing = cards.get(key);
           if (existing && existing.reps >= 1 && existing.stability > 0) {
-            const cooldownMs = prefs.implicitReviewCooldownHours * MS_PER_HOUR;
-            const lastTouchMs = Math.max(
-              existing.lastReviewAt ? Date.parse(existing.lastReviewAt) : 0,
-              existing.lastImplicitAt ? Date.parse(existing.lastImplicitAt) : 0
-            );
+            const times = cardTimes.get(key);
+            const lastReviewMs = times?.lastReviewMs ?? (existing.lastReviewAt ? Date.parse(existing.lastReviewAt) : 0);
+            const lastImplicitMs = times?.lastImplicitMs ?? (existing.lastImplicitAt ? Date.parse(existing.lastImplicitAt) : 0);
+            const lastTouchMs = lastReviewMs > lastImplicitMs ? lastReviewMs : lastImplicitMs;
 
-            if (eventMs - lastTouchMs >= cooldownMs && existing.lastReviewAt) {
-              const elapsedDays = Math.max(
-                0,
-                (eventMs - Date.parse(existing.lastReviewAt)) / MS_PER_DAY
-              );
+            if (lastReviewMs > 0 && eventMs - lastTouchMs >= cooldownMs) {
+              const elapsedDays = Math.max(0, (eventMs - lastReviewMs) / MS_PER_DAY);
               const r = receptiveScheduler.forgetting_curve(elapsedDays, existing.stability);
               if (r >= 0.45 && r <= 0.96) {
                 const hypotheticalGood = receptiveScheduler.next(
                   toFsrsCard(existing),
-                  eventDate,
+                  new Date(eventMs),
                   Rating.Good
                 ).card;
                 const stabilityDelta = Math.max(
@@ -289,26 +423,30 @@ export function projectLearnerState(
                   hypotheticalGood.stability - existing.stability
                 );
                 const boostedStability =
-                  existing.stability + stabilityDelta * prefs.implicitReviewBoostFactor;
+                  existing.stability + stabilityDelta * effectivePreferences.implicitReviewBoostFactor;
 
                 // Extend due date proportionally to stability gain
                 const ratio = boostedStability / existing.stability;
-                const currentIntervalMs = Math.max(
-                  Date.parse(existing.dueAt) - (existing.lastReviewAt ? Date.parse(existing.lastReviewAt) : eventMs),
-                  MS_PER_DAY
-                );
+                const dueMs = times?.dueMs ?? Date.parse(existing.dueAt);
+                const currentIntervalMs = Math.max(dueMs - lastReviewMs, MS_PER_DAY);
                 const newDueMs = Math.max(
-                  Date.parse(existing.dueAt),
+                  dueMs,
                   eventMs + currentIntervalMs * Math.min(ratio, 1.5)
                 );
 
-                cards.set(key, {
-                  ...existing,
-                  stability: Number(boostedStability.toFixed(4)),
-                  dueAt: new Date(newDueMs).toISOString(),
-                  lastImplicitAt: event.createdAt,
-                  implicitBoosts: existing.implicitBoosts + 1,
-                });
+                setCardWithTimes(
+                  key,
+                  {
+                    ...existing,
+                    stability: Number(boostedStability.toFixed(4)),
+                    dueAt: new Date(newDueMs).toISOString(),
+                    lastImplicitAt: event.createdAt,
+                    implicitBoosts: existing.implicitBoosts + 1,
+                  },
+                  newDueMs,
+                  lastReviewMs,
+                  eventMs
+                );
               }
             }
           }
@@ -324,8 +462,9 @@ export function projectLearnerState(
         if (addedToSrs) {
           const key = makeCardKey(nodeId, 'listening_meaning');
           if (!cards.has(key)) {
-            cards.set(key, createInitialCardState(nodeId, 'listening_meaning', eventDate));
-            if (isSameUtcDay(eventDate, now)) {
+            const initial = createInitialCardState(nodeId, 'listening_meaning', new Date(eventMs));
+            setCardWithTimes(key, initial, eventMs, 0, 0);
+            if (dayNum === todayDayNum) {
               newEnrolledToday += 1;
             }
           }
@@ -358,17 +497,52 @@ export function projectLearnerState(
           averageLatencyMs: ((prev.averageLatencyMs ?? 0) * prev.attempts + latencyMs) / attempts,
           lastAttemptAt: event.createdAt,
         });
-        const trialMin = Math.min(Math.max(latencyMs / 60_000, 0.1), 1.0);
-        creditMinutes(eventMs, 'study', trialMin);
+        const trialMin = Math.min(Math.max(latencyMs / MS_PER_MINUTE, 0.1), 1.0);
+        creditMinutes(eventMs, dayNum, 'study', trialMin);
+        break;
+      }
+
+      case 'dictation_attempt': {
+        const { durationMs } = event.payload;
+        if (durationMs !== undefined && durationMs > 0) {
+          const mins = Math.min(Math.max(durationMs / MS_PER_MINUTE, 0.1), 5);
+          creditMinutes(eventMs, dayNum, 'study', mins);
+        }
+        break;
+      }
+
+      case 'number_drill_attempt': {
+        const { durationMs } = event.payload;
+        if (durationMs > 0) {
+          const mins = Math.min(Math.max(durationMs / MS_PER_MINUTE, 0.05), 5);
+          creditMinutes(eventMs, dayNum, 'study', mins);
+        }
+        break;
+      }
+
+      case 'session_completed': {
+        const { mode, durationMs } = event.payload;
+        const day = getOrCreateDayActivity(dayNum);
+        day.sessionsCompleted += 1;
+        if (mode === 'standard') {
+          day.standardSessionsCompleted += 1;
+        }
+        day.sessionMinutes += Math.min(Math.max(durationMs / MS_PER_MINUTE, 0), 180);
+        break;
+      }
+
+      case 'preferences_updated': {
+        // Already aggregated into `effectivePreferences` above.
         break;
       }
 
       case 'content_completed': {
         const { contentId, mode, durationMs } = event.payload;
         completedContentIds.add(contentId);
+        contentLastCompletedAt.set(contentId, event.createdAt);
         const strand: Strand = mode === 'input' ? 'input' : 'fluency';
-        const mins = Math.min(Math.max(durationMs / 60_000, 0.5), 90);
-        creditMinutes(eventMs, strand, mins);
+        const mins = Math.min(Math.max(durationMs / MS_PER_MINUTE, 0.5), 90);
+        creditMinutes(eventMs, dayNum, strand, mins);
         break;
       }
 
@@ -385,8 +559,8 @@ export function projectLearnerState(
           feedbackText,
           status: feedbackText ? 'ready' : 'pending',
         });
-        const mins = Math.min(Math.max(durationMs / 60_000, 0.5), 45);
-        creditMinutes(eventMs, 'output', mins);
+        const mins = Math.min(Math.max(durationMs / MS_PER_MINUTE, 0.5), 45);
+        creditMinutes(eventMs, dayNum, 'output', mins);
         break;
       }
 
@@ -411,7 +585,7 @@ export function projectLearnerState(
             : modality === 'class'
               ? 'study'
               : 'input';
-        creditMinutes(eventMs, strand, minutes, true);
+        creditMinutes(eventMs, dayNum, strand, minutes, true);
         break;
       }
     }
@@ -425,9 +599,15 @@ export function projectLearnerState(
     }
   }
 
-  // Finalize node mastery statuses from cards + overrides
+  // Finalize node mastery statuses and level counts from cards + overrides
   let knownCount = 0;
   let learningCount = 0;
+  const levelCounts: MasteryLevelCounts = {
+    seen: 0,
+    learning: 0,
+    learned: 0,
+    known: 0,
+  };
 
   for (const card of cards.values()) {
     const np = getOrCreateNodeProgress(nodes, card.nodeId);
@@ -443,20 +623,55 @@ export function projectLearnerState(
       cards.has(makeCardKey(np.nodeId, 'listening_meaning')) ||
       cards.has(makeCardKey(np.nodeId, 'production_cloze'));
 
-    if (np.explicitKnownOverride || np.receptiveStability >= prefs.knownStabilityDays) {
+    if (np.explicitKnownOverride || np.receptiveStability >= effectivePreferences.knownStabilityDays) {
       np.status = 'known';
       knownCount += 1;
+      levelCounts.known += 1;
     } else if (hasCard || np.exposures > 0) {
       np.status = 'learning';
       learningCount += 1;
+      const maxStability = Math.max(np.receptiveStability, np.productiveStability);
+      if (maxStability >= LEARNED_STABILITY_DAYS) {
+        levelCounts.learned += 1;
+      } else if (hasCard) {
+        levelCounts.learning += 1;
+      } else {
+        levelCounts.seen += 1;
+      }
     } else {
       np.status = 'unseen';
+      if (np.lookups > 0) {
+        levelCounts.seen += 1;
+      }
     }
   }
 
-  // Round strand minutes cleanly for display
+  // Consecutive days up to today or yesterday with a completed standard session
+  const hasStandardSession = (dayNum: number) =>
+    (activityByDayNum.get(dayNum)?.standardSessionsCompleted ?? 0) > 0;
+  let streakDays = 0;
+  let cursorDay: number | null = hasStandardSession(todayDayNum)
+    ? todayDayNum
+    : hasStandardSession(todayDayNum - 1)
+      ? todayDayNum - 1
+      : null;
+  while (cursorDay !== null && hasStandardSession(cursorDay)) {
+    streakDays += 1;
+    cursorDay -= 1;
+  }
+
+  // Round strand and daily minutes cleanly for display
   for (const s of ['input', 'study', 'output', 'fluency'] as const) {
     weeklyMinutesByStrand[s] = Math.round(weeklyMinutesByStrand[s] * 10) / 10;
+  }
+
+  const activityByDay = new Map<string, DayActivity>();
+  for (const entry of activityByDayNum.values()) {
+    activityByDay.set(entry.dayKey, {
+      ...entry,
+      minutes: Math.round(entry.minutes * 10) / 10,
+      sessionMinutes: Math.round(entry.sessionMinutes * 10) / 10,
+    });
   }
 
   return {
@@ -469,11 +684,19 @@ export function projectLearnerState(
     monthlyMinutesExternal: Math.round(monthlyMinutesExternal * 10) / 10,
     totalReviews,
     passedReviews,
-    observedRetention: totalReviews > 0 ? passedReviews / totalReviews : null,
+    observedRetention: retentionSampleSize > 0 ? retentionPassed / retentionSampleSize : null,
+    retentionSampleSize,
     knownCount,
     learningCount,
     stage: computeLearnerStage(knownCount),
     newEnrolledToday,
+    levelCounts,
+    contentLastCompletedAt,
+    todayKey,
+    activityByDay,
+    streakDays,
+    preferences: effectivePreferences,
+    syncedPreferences,
     productionSubmissions: productionSubmissions.reverse(),
     customNodes,
   };

@@ -7,7 +7,8 @@ export { splitDanishSentences, tokenizeImportedSentences } from './import/text.t
 export { DANISH_RAW_NODE_PREFIX, danishRawNodeId } from './lexicon.ts';
 export {
   toDanishNumber,
+  parseDanishNumberWord,
   generateNumberDrillBatch,
   type DanishNumberItem,
 } from './numbers/base20.ts';
-export { DANISH_A0_NODES, DANISH_A0_EDGES } from './seed/a0-pack.ts';
+export { DANISH_A0_NODES, DANISH_A0_EDGES, DANISH_SEED_PROPER_NAMES } from './seed/a0-pack.ts';

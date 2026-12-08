@@ -293,7 +293,23 @@ describe('packages/core · Adaptive Four Strands & Coverage', () => {
           symbol: 'ˀ',
           descriptionEs: 'Stød',
           articulationTipEs: 'Tip',
-          pairs: [],
+          pairs: [
+            {
+              id: 'p-hun-hund',
+              contrastId: 'c-stod',
+              wordA: { text: 'hun', ipa: '[hun]', glossEs: 'ella' },
+              wordB: { text: 'hund', ipa: '[hunˀ]', glossEs: 'perro' },
+              speakers: [
+                {
+                  speakerId: 's1',
+                  speakerName: 'Native',
+                  isNative: true,
+                  audioUrlA: '/a.mp3',
+                  audioUrlB: '/b.mp3',
+                },
+              ],
+            },
+          ],
         },
       ],
       seedContents: [

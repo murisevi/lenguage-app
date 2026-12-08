@@ -12,7 +12,9 @@ import {
   type SrsCardState,
   type Strand,
 } from '../domain/types.ts';
-import { getCardRetrievability } from '../srs/engine.ts';
+import { createSchedulerForSkill, makeCardKey } from '../srs/engine.ts';
+
+const MS_PER_DAY = 86_400_000;
 
 /**
  * Proficiency-adaptive Paul Nation Four Strands weights.
@@ -151,6 +153,8 @@ export interface SessionBlock {
   contrastIds?: string[];
   dueCards?: SrsCardState[];
   contentId?: string;
+  /** New words to enroll from this block, capped by the learner's remaining daily quota. */
+  suggestedNewNodeIds?: NodeId[];
 }
 
 export interface DailySessionPlan {
@@ -160,6 +164,12 @@ export interface DailySessionPlan {
   dueCount: number;
   isReviewBacklogged: boolean;
   laggingStrand: Strand;
+  /** How many new words can still be enrolled today under `maxNewPerDay`. */
+  remainingNewQuota: number;
+  /** True when every available seed and imported content has been completed at least once. */
+  allContentCompleted: boolean;
+  /** True when the learner already finished a standard session on `projection.todayKey`. */
+  doneToday: boolean;
   blocks: SessionBlock[];
 }
 
@@ -172,25 +182,49 @@ export interface PlanSessionInput {
   mode?: 'standard' | 'rescue_2min';
 }
 
+/** True when a contrast has at least one native speaker recording for both words of a pair. */
+export function hasPlayableTrials(contrast: PhonologicalContrast): boolean {
+  return contrast.pairs.some((pair) =>
+    pair.speakers.some(
+      (speaker) => speaker.isNative && Boolean(speaker.audioUrlA) && Boolean(speaker.audioUrlB)
+    )
+  );
+}
+
 export function getDueCardsSorted(
   projection: LearnerProjection,
-  prefs: LearnerPreferences = DEFAULT_LEARNER_PREFERENCES,
+  prefs?: LearnerPreferences,
   now: Date = new Date()
 ): SrsCardState[] {
+  const effectivePrefs = prefs ?? projection.preferences ?? DEFAULT_LEARNER_PREFERENCES;
   const nowMs = now.getTime();
-  const due: SrsCardState[] = [];
+  const receptiveScheduler = createSchedulerForSkill('listening_meaning', effectivePrefs);
+  const productiveScheduler = createSchedulerForSkill('production_cloze', effectivePrefs);
+
+  const due: { card: SrsCardState; r: number; dueMs: number }[] = [];
   for (const card of projection.cards.values()) {
-    if (Date.parse(card.dueAt) <= nowMs) {
-      due.push(card);
+    // Nodes explicitly marked known by the learner are excluded from review until unmarked.
+    if (projection.nodes.get(card.nodeId)?.explicitKnownOverride) continue;
+    const dueMs = Date.parse(card.dueAt);
+    if (dueMs <= nowMs) {
+      let r = 0;
+      if (card.reps > 0 && card.stability > 0 && card.lastReviewAt) {
+        const scheduler =
+          card.skill === 'listening_meaning' ? receptiveScheduler : productiveScheduler;
+        const elapsedDays = Math.max(0, (nowMs - Date.parse(card.lastReviewAt)) / MS_PER_DAY);
+        const value = scheduler.forgetting_curve(elapsedDays, card.stability);
+        r = Number.isFinite(value) ? value : 0;
+      }
+      due.push({ card, r, dueMs });
     }
   }
+
   // Most at-risk (lowest retrievability / oldest due) come first
-  return due.sort((a, b) => {
-    const rA = getCardRetrievability(a, prefs, now);
-    const rB = getCardRetrievability(b, prefs, now);
-    if (rA !== rB) return rA - rB;
-    return Date.parse(a.dueAt) - Date.parse(b.dueAt);
+  due.sort((a, b) => {
+    if (a.r !== b.r) return a.r - b.r;
+    return a.dueMs - b.dueMs;
   });
+  return due.map((entry) => entry.card);
 }
 
 export function prioritizeContrasts(
@@ -209,12 +243,16 @@ export function planDailySession({
   projection,
   pack,
   importedContents = [],
-  prefs = DEFAULT_LEARNER_PREFERENCES,
+  prefs,
   now = new Date(),
   mode = 'standard',
 }: PlanSessionInput): DailySessionPlan {
-  const allDue = getDueCardsSorted(projection, prefs, now);
-  const weeklyTargets = getWeeklyStrandTargets(projection.stage, prefs.dailyMinutes);
+  const effectivePrefs = prefs ?? projection.preferences ?? DEFAULT_LEARNER_PREFERENCES;
+  const allDue = getDueCardsSorted(projection, effectivePrefs, now);
+  const weeklyTargets = getWeeklyStrandTargets(projection.stage, effectivePrefs.dailyMinutes);
+  const remainingNewQuota = Math.max(0, effectivePrefs.maxNewPerDay - projection.newEnrolledToday);
+  const doneToday =
+    (projection.activityByDay.get(projection.todayKey)?.standardSessionsCompleted ?? 0) > 0;
 
   // Identify most lagging strand by completion ratio
   const strands: Strand[] = ['input', 'study', 'output', 'fluency'];
@@ -229,71 +267,42 @@ export function planDailySession({
     }
   }
 
-  // 2-minute rescue mode: top 8 most urgent cards (or 1 quick contrast if zero cards yet)
-  if (mode === 'rescue_2min') {
-    const rescueCards = allDue.slice(0, 8);
-    const blocks: SessionBlock[] =
-      rescueCards.length > 0
-        ? [
-            {
-              id: 'rescue-review',
-              kind: 'review',
-              strand: 'study',
-              titleEs: 'Rescate rápido',
-              subtitleEs: `${rescueCards.length} tarjetas prioritarias`,
-              targetMinutes: 2,
-              dueCards: rescueCards,
-            },
-          ]
-        : [
-            {
-              id: 'rescue-ear',
-              kind: 'perception',
-              strand: 'study',
-              titleEs: 'Oído rápido',
-              subtitleEs: 'Pares mínimos · 2 min',
-              targetMinutes: 2,
-              contrastIds: prioritizeContrasts(pack.contrasts, projection.contrasts).slice(0, 1).map((c) => c.id),
-            },
-          ];
+  // Filter contrasts to those that actually have recorded playable trials (never emit an empty perception block).
+  const playableContrasts = pack.contrasts.filter(hasPlayableTrials);
 
-    return {
-      mode: 'rescue_2min',
-      stage: projection.stage,
-      totalMinutes: 2,
-      dueCount: allDue.length,
-      isReviewBacklogged: allDue.length > 25,
-      laggingStrand,
-      blocks,
-    };
-  }
-
-  const weights = STAGE_STRAND_WEIGHTS[projection.stage];
-  const totalMin = prefs.dailyMinutes;
-
-  // Apply gentle +1 min nudge to the lagging strand
-  const rawMinutes: Record<Strand, number> = {
-    input: Math.max(2, Math.round(totalMin * weights.input)),
-    study: Math.max(3, Math.round(totalMin * weights.study)),
-    output: Math.max(2, Math.round(totalMin * weights.output)),
-    fluency: Math.max(2, Math.round(totalMin * weights.fluency)),
-  };
-  rawMinutes[laggingStrand] += 1;
-
-  const isReviewBacklogged = allDue.length > Math.max(20, prefs.maxNewPerDay * 3);
-  const maxSessionCards = Math.max(8, Math.round(rawMinutes.study * 2.5));
-  const sessionReviewCards = allDue.slice(0, maxSessionCards);
-
-  // Select best next content for Input block
+  // Content pools: unread vs completed, plus rotation and recency ordering
   const allContents = [...pack.seedContents, ...importedContents];
   const unread = allContents.filter((c) => !projection.completedContentIds.has(c.id));
   const completed = allContents.filter((c) => projection.completedContentIds.has(c.id));
+  const allContentCompleted = allContents.length > 0 && unread.length === 0;
+
+  const completedIndex = new Map<string, number>(completed.map((c, idx) => [c.id, idx]));
+  const completedByOldest = [...completed].sort((a, b) => {
+    const timeA = projection.contentLastCompletedAt.get(a.id);
+    const timeB = projection.contentLastCompletedAt.get(b.id);
+    const msA = timeA ? Date.parse(timeA) : 0;
+    const msB = timeB ? Date.parse(timeB) : 0;
+    if (msA !== msB) return msA - msB;
+    return (completedIndex.get(a.id) ?? 0) - (completedIndex.get(b.id) ?? 0);
+  });
+  const completedByNewest = [...completed].sort((a, b) => {
+    const timeA = projection.contentLastCompletedAt.get(a.id);
+    const timeB = projection.contentLastCompletedAt.get(b.id);
+    const msA = timeA ? Date.parse(timeA) : -Infinity;
+    const msB = timeB ? Date.parse(timeB) : -Infinity;
+    if (msA !== msB) return msB - msA;
+    return (completedIndex.get(b.id) ?? 0) - (completedIndex.get(a.id) ?? 0);
+  });
+
+  const mostRecentlyCompleted = completedByNewest[0];
 
   let nextInputContent: ContentItem | undefined;
-  if (projection.stage === 'A0') {
+  if (unread.length === 0) {
+    // Everything has been completed at least once: rotate starting with the oldest completion.
+    nextInputContent = completedByOldest[0] ?? allContents[0];
+  } else if (projection.stage === 'A0') {
     // Cold-start bootstrapper: follow ordered seed dialogues first!
-    nextInputContent =
-      unread.find((c) => c.sourceType === 'seed_dialogue') ?? unread[0] ?? allContents[0];
+    nextInputContent = unread.find((c) => c.sourceType === 'seed_dialogue') ?? unread[0];
   } else {
     // Pick unread content closest to 95–98% coverage sweet spot
     const ranked = unread
@@ -306,20 +315,93 @@ export function planDailySession({
         const distB = Math.abs(b.cov.knownPct - 96.5);
         return distA - distB;
       });
-    nextInputContent = ranked[0]?.item ?? allContents[0];
+    nextInputContent = ranked[0]?.item;
   }
 
-  // Pick a completed content (or the current seed dialogue in A0) for Fluency / Shadowing
-  const fluencyContent = completed[completed.length - 1] ?? nextInputContent;
-  const focusContrasts = prioritizeContrasts(pack.contrasts, projection.contrasts).slice(0, 2);
+  // Fluency picks the most recently completed content (falling back to nextInputContent on cold start).
+  const fluencyContent = mostRecentlyCompleted ?? nextInputContent;
 
+  // 2-minute rescue mode: top 8 most urgent cards, else 1 playable contrast, else quick fluency reading
+  if (mode === 'rescue_2min') {
+    const rescueCards = allDue.slice(0, 8);
+    const rescueContrasts = prioritizeContrasts(playableContrasts, projection.contrasts).slice(0, 1);
+    const blocks: SessionBlock[] = [];
+
+    if (rescueCards.length > 0) {
+      blocks.push({
+        id: 'rescue-review',
+        kind: 'review',
+        strand: 'study',
+        titleEs: 'Rescate rápido',
+        subtitleEs: `${rescueCards.length} tarjetas prioritarias`,
+        targetMinutes: 2,
+        dueCards: rescueCards,
+      });
+    } else if (rescueContrasts.length > 0) {
+      blocks.push({
+        id: 'rescue-ear',
+        kind: 'perception',
+        strand: 'study',
+        titleEs: 'Oído rápido',
+        subtitleEs: 'Pares mínimos · 2 min',
+        targetMinutes: 2,
+        contrastIds: rescueContrasts.map((c) => c.id),
+      });
+    } else if (fluencyContent) {
+      blocks.push({
+        id: 'rescue-fluency',
+        kind: 'fluency',
+        strand: 'fluency',
+        titleEs: 'Lectura rápida',
+        subtitleEs: `Lectura en voz alta · ${fluencyContent.title}`,
+        targetMinutes: 2,
+        contentId: fluencyContent.id,
+      });
+    }
+
+    return {
+      mode: 'rescue_2min',
+      stage: projection.stage,
+      totalMinutes: blocks.reduce((acc, b) => acc + b.targetMinutes, 0),
+      dueCount: allDue.length,
+      isReviewBacklogged: allDue.length > 25,
+      laggingStrand,
+      remainingNewQuota,
+      allContentCompleted,
+      doneToday,
+      blocks,
+    };
+  }
+
+  const weights = STAGE_STRAND_WEIGHTS[projection.stage];
+  const totalMin = effectivePrefs.dailyMinutes;
+
+  // Apply gentle +1 min nudge to the lagging strand
+  const rawMinutes: Record<Strand, number> = {
+    input: Math.max(2, Math.round(totalMin * weights.input)),
+    study: Math.max(3, Math.round(totalMin * weights.study)),
+    output: Math.max(2, Math.round(totalMin * weights.output)),
+    fluency: Math.max(2, Math.round(totalMin * weights.fluency)),
+  };
+  rawMinutes[laggingStrand] += 1;
+
+  const isReviewBacklogged = allDue.length > Math.max(20, effectivePrefs.maxNewPerDay * 3);
+  const maxSessionCards = Math.max(8, Math.round(rawMinutes.study * 2.5));
+  const sessionReviewCards = allDue.slice(0, maxSessionCards);
+
+  const focusContrasts = prioritizeContrasts(playableContrasts, projection.contrasts).slice(0, 2);
   const blocks: SessionBlock[] = [];
 
-  // 1. Ear / HVPT block
-  const earMinutes = Math.max(2, Math.min(4, Math.round(rawMinutes.study * 0.4)));
-  const reviewMinutes = Math.max(2, rawMinutes.study - earMinutes);
+  // 1. Ear / HVPT block (omitted cleanly when there are no playable recordings)
+  const hasPerception = focusContrasts.length > 0;
+  const earMinutes = hasPerception
+    ? Math.max(2, Math.min(4, Math.round(rawMinutes.study * 0.4)))
+    : 0;
+  const reviewMinutes = hasPerception
+    ? Math.max(2, rawMinutes.study - earMinutes)
+    : rawMinutes.study;
 
-  if (focusContrasts.length > 0) {
+  if (hasPerception) {
     blocks.push({
       id: 'block-perception',
       kind: 'perception',
@@ -331,7 +413,7 @@ export function planDailySession({
     });
   }
 
-  // 2. Active recall SRS review block (only if there are due cards)
+  // 2. Active recall review block (only if there are due cards)
   if (sessionReviewCards.length > 0) {
     blocks.push({
       id: 'block-review',
@@ -339,34 +421,55 @@ export function planDailySession({
       strand: 'study',
       titleEs: 'Repaso activo',
       subtitleEs: isReviewBacklogged
-        ? `${sessionReviewCards.length} de ${allDue.length} vencidas (tope activo)`
-        : `${sessionReviewCards.length} tarjetas vencidas`,
+        ? `${sessionReviewCards.length} de ${allDue.length} pendientes (tope activo)`
+        : `${sessionReviewCards.length} tarjetas pendientes`,
       targetMinutes: reviewMinutes,
       dueCards: sessionReviewCards,
     });
   }
 
-  // 3. Input block (Seed dialogue in A0 / graded or imported story in A1+)
+  // 3. Comprehend / Input block (Seed dialogue in A0 / graded or imported story in A1+)
   if (nextInputContent && !isReviewBacklogged) {
     const cov = computeContentCoverage(nextInputContent, projection, pack.edges);
-    const covLabel =
-      cov.band === 'scaffold'
-        ? `Arranque A0 · ${nextInputContent.seedNodeIds?.length ?? 0} nodos`
-        : `${cov.knownPct} % conocidas`;
+    const candidateNewNodeIds = (nextInputContent.seedNodeIds ?? []).filter((nodeId) => {
+      const np = projection.nodes.get(nodeId);
+      if (np?.explicitKnownOverride || np?.status === 'known') return false;
+      return !projection.cards.has(makeCardKey(nodeId, 'listening_meaning'));
+    });
+    const suggestedNewNodeIds = candidateNewNodeIds.slice(0, remainingNewQuota);
+
+    let covLabel: string;
+    if (allContentCompleted) {
+      covLabel = `Relectura · ${cov.knownPct} % conocidas`;
+    } else if (cov.band === 'scaffold') {
+      covLabel =
+        suggestedNewNodeIds.length > 0
+          ? `Arranque A0 · ${suggestedNewNodeIds.length} ${suggestedNewNodeIds.length === 1 ? 'palabra nueva' : 'palabras nuevas'}`
+          : 'Arranque A0 · escucha guiada';
+    } else {
+      covLabel = `${cov.knownPct} % conocidas`;
+    }
+
     blocks.push({
       id: 'block-input',
       kind: 'input',
       strand: 'input',
-      titleEs:
-        nextInputContent.sourceType === 'seed_dialogue' ? 'Diálogo semilla' : 'Historia nueva',
+      titleEs: allContentCompleted
+        ? 'Relectura'
+        : nextInputContent.sourceType === 'seed_dialogue'
+          ? 'Comprender'
+          : 'Historia nueva',
       subtitleEs: `${nextInputContent.title} · ${covLabel}`,
       targetMinutes: rawMinutes.input,
       contentId: nextInputContent.id,
+      suggestedNewNodeIds,
     });
   }
 
-  // 4. Production block (cloze / guided writing with immediate feedback)
-  if (nextInputContent) {
+  // 4. Production block (free guided writing with immediate correction)
+  // When Comprehend is skipped due to review backlog, produce on an already-completed text.
+  const productionContent = isReviewBacklogged ? mostRecentlyCompleted : nextInputContent;
+  if (productionContent) {
     blocks.push({
       id: 'block-production',
       kind: 'production',
@@ -374,21 +477,21 @@ export function planDailySession({
       titleEs: 'Producir',
       subtitleEs:
         projection.stage === 'A0'
-          ? 'Hueco con audio y frase guiada'
-          : 'Dictado y respuesta breve',
+          ? 'Escritura guiada con corrección'
+          : 'Respuesta breve con corrección',
       targetMinutes: rawMinutes.output,
-      contentId: nextInputContent.id,
+      contentId: productionContent.id,
     });
   }
 
-  // 5. Fluency / Shadowing block
+  // 5. Fluency / Read-aloud block
   if (fluencyContent) {
     blocks.push({
       id: 'block-fluency',
       kind: 'fluency',
       strand: 'fluency',
       titleEs: 'Fluidez',
-      subtitleEs: `Shadowing · ${fluencyContent.title}`,
+      subtitleEs: `Lectura en voz alta · ${fluencyContent.title}`,
       targetMinutes: rawMinutes.fluency,
       contentId: fluencyContent.id,
     });
@@ -403,6 +506,9 @@ export function planDailySession({
     dueCount: allDue.length,
     isReviewBacklogged,
     laggingStrand,
+    remainingNewQuota,
+    allContentCompleted,
+    doneToday,
     blocks,
   };
 }

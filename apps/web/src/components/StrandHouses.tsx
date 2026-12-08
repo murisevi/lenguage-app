@@ -139,7 +139,7 @@ export function StrandHouses({
                 {s.label}
               </span>
               <span className="tabular-nums text-[var(--muted)]">
-                {Math.round(weeklyMinutes[s.key])}/{targets[s.key]}m
+                {Math.round(weeklyMinutes[s.key])}/{targets[s.key]} min
               </span>
             </div>
           ))}

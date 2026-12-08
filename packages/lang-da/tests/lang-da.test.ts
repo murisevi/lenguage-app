@@ -1,10 +1,13 @@
 import { describe, expect, test } from 'bun:test';
-import { computeContentCoverage, findReinforcementNodes, projectLearnerState } from '@lenguage/core';
+import { computeContentCoverage, findReinforcementNodes, maskClozeSentence, projectLearnerState } from '@lenguage/core';
 import {
+  DANISH_SEED_PROPER_NAMES,
   danishPack,
   explainDanishInContext,
+  parseDanishNumberWord,
   reviewDanishWriting,
   splitDanishSentences,
+  tokenizeDanishSentence,
   tokenizeImportedSentences,
 } from '../src/index.ts';
 
@@ -85,10 +88,41 @@ describe('lang-da · local writing review', () => {
     }
   });
 
-  test('reinforcement nodes come from the corrected fragments', () => {
-    const review = reviewDanishWriting('Jeg vil gerne have et kaffe.');
-    expect(findReinforcementNodes(danishPack.tokenizeSentence, 'Jeg vil gerne have et kaffe.', review.correctedText, review.issues))
-      .toEqual(['da:en', 'da:kaffe']);
+  test('reinforcement nodes come only from tokens changed in the correction (QA-18)', () => {
+    const genderReview = reviewDanishWriting('Jeg vil gerne have et kaffe.');
+    expect(findReinforcementNodes(danishPack.tokenizeSentence, 'Jeg vil gerne have et kaffe.', genderReview.correctedText, genderReview.issues))
+      .toEqual(['da:en']);
+
+    const verbReview = reviewDanishWriting('Jeg hedde Ana.');
+    expect(verbReview.correctedText).toBe('Jeg hedder Ana.');
+    expect(findReinforcementNodes(danishPack.tokenizeSentence, 'Jeg hedde Ana.', verbReview.correctedText, verbReview.issues))
+      .toEqual(['da:hedde']);
+  });
+
+  test('fixes missing V2 inversion after interrogative words without touching indirect questions (QA-18)', () => {
+    const q1 = reviewDanishWriting('Hvor du kommer fra?');
+    expect(q1.correctedText).toBe('Hvor kommer du fra?');
+    expect(q1.issues).toHaveLength(1);
+    expect(q1.issues[0]!.kind).toBe('word_order');
+    expect(q1.grammarNoteIds).toContain('da-gram-v2');
+
+    expect(reviewDanishWriting('Hvad du hedder?').correctedText).toBe('Hvad hedder du?');
+    expect(reviewDanishWriting('Hvorfor du ikke kommer?').correctedText).toBe('Hvorfor kommer du ikke?');
+    expect(reviewDanishWriting('Hvor meget det koster?').correctedText).toBe('Hvor meget koster det?');
+    expect(reviewDanishWriting('Hvor mange du har?').correctedText).toBe('Hvor mange har du?');
+
+    // Indirect questions in subordinate clauses must NOT invert
+    expect(reviewDanishWriting('Jeg ved ikke, hvor du bor.').issues).toEqual([]);
+  });
+
+  test('produces a concise summary explanation that does not duplicate issue notes verbatim (QA-18)', () => {
+    const review = reviewDanishWriting('Hvor du kommer fra?');
+    expect(review.explanation).toBeTruthy();
+    expect(review.explanation).not.toContain(review.issues[0]!.noteEs);
+
+    const clean = reviewDanishWriting('Hvor kommer du fra?');
+    expect(clean.issues).toEqual([]);
+    expect(clean.explanation).toContain('reglas revisadas');
   });
 });
 
@@ -120,5 +154,134 @@ describe('lang-da · contextual tutor', () => {
     const answer = explainDanishInContext({ sentence: 'Jeg spiller fodbold.', focus: 'fodbold', translationEs: 'Juego al fútbol.' });
     expect(answer.explanation).toContain('no está en el léxico');
     expect(answer.explanation).toContain('Juego al fútbol.');
+  });
+
+  test('explains seed proper names as proper names instead of missing lexicon words (QA-09)', () => {
+    const mikkel = explainDanishInContext({ sentence: 'Hej! Jeg hedder Mikkel.', focus: 'Mikkel' });
+    expect(mikkel.structure).toBe('Nombre propio');
+    expect(mikkel.explanation).toContain('nombre propio');
+    expect(mikkel.explanation).not.toContain('no está en el léxico');
+
+    const cph = explainDanishInContext({ sentence: 'Jeg bor i København nu.', focus: 'København' });
+    expect(cph.structure).toBe('Nombre propio');
+    expect(cph.explanation).toContain('Copenhague');
+  });
+
+  test('explains written Danish base-20 numbers using the vigesimal module (QA-09)', () => {
+    expect(parseDanishNumberWord('tooghalvtreds')?.value).toBe(52);
+    expect(parseDanishNumberWord('halvtreds')?.value).toBe(50);
+
+    const n52 = explainDanishInContext({ sentence: 'Det bliver tooghalvtreds kroner.', focus: 'tooghalvtreds' });
+    expect(n52.structure).toBe('Número en base 20');
+    expect(n52.explanation).toContain('52');
+    expect(n52.explanation).toContain('2,5 × 20');
+
+    const n65 = explainDanishInContext({ sentence: 'Det koster femogtres kroner.', focus: 'femogtres' });
+    expect(n65.structure).toBe('Número en base 20');
+    expect(n65.explanation).toContain('65');
+    expect(n65.explanation).toContain('3 × 20');
+    expect(n65.explanation).not.toContain('no está en el léxico');
+  });
+});
+
+describe('lang-da · seed lexicon integrity, cloze masking & capitalized pronouns (QA-05, QA-09, QA-45, QA-46)', () => {
+  test('QA-09: every word in every seed dialogue has a valid node or is a listed proper name', () => {
+    const nodeIds = new Set(danishPack.nodes.map((n) => n.id));
+    for (const content of danishPack.seedContents) {
+      for (const sentence of content.sentences) {
+        for (const token of sentence.tokens) {
+          if (token.isPunctuation) continue;
+          if (token.isNonLexical) {
+            expect(DANISH_SEED_PROPER_NAMES[token.surface]).toBeDefined();
+          } else {
+            expect(token.nodeId).toBeDefined();
+            expect(nodeIds.has(token.nodeId!)).toBe(true);
+          }
+        }
+      }
+    }
+  });
+
+  test('QA-05: every node in danishPack masks cleanly without splitting inside words or leaving ellipsis', () => {
+    const findSentence = (nodeId: string, exampleSentence?: string) => {
+      for (const content of danishPack.seedContents) {
+        for (const sentence of content.sentences) {
+          if (sentence.tokens.some((t) => t.nodeId === nodeId || t.mweIds?.includes(nodeId))) {
+            return sentence;
+          }
+        }
+      }
+      if (exampleSentence) {
+        return { text: exampleSentence, tokens: tokenizeDanishSentence(exampleSentence) };
+      }
+      return undefined;
+    };
+
+    for (const node of danishPack.nodes) {
+      const sentence = findSentence(node.id, node.exampleSentence);
+      if (!sentence) continue;
+      const result = maskClozeSentence(sentence, node);
+      expect(result.matched).toBe(true);
+      expect(result.maskedText).toContain('_____');
+      expect(result.maskedText).not.toMatch(/[\p{L}\p{N}]_____|_____[\p{L}\p{N}]/u);
+      expect(result.expectedAnswer).not.toContain('…');
+      expect(danishPack.checkTypedAnswer(result.expectedAnswer, result.expectedAnswer).isAccepted).toBe(true);
+    }
+
+    // Specific confirmed regressions: da:i inside Spanien and MWE with trailing ellipsis
+    const allSeedSentences = danishPack.seedContents.flatMap((c) => c.sentences);
+    const intro = allSeedSentences.find((s) => s.text.includes('Spanien'))!;
+    const iNode = danishPack.nodes.find((n) => n.id === 'da:i')!;
+    const maskedI = maskClozeSentence(intro, iNode);
+    expect(maskedI.maskedText).toBe('Jeg kommer fra Spanien, men jeg bor _____ København nu.');
+    expect(maskedI.expectedAnswer).toBe('i');
+
+    const mweSentence = allSeedSentences.find((s) => s.text.includes('Jeg vil gerne have'))!;
+    const mweNode = danishPack.nodes.find((n) => n.id === 'da:mwe:jeg_vil_gerne_have')!;
+    const maskedMwe = maskClozeSentence(mweSentence, mweNode);
+    expect(maskedMwe.maskedText).toBe('Hej! _____ en kaffe med mælk.');
+    expect(maskedMwe.expectedAnswer).toBe('Jeg vil gerne have');
+
+    expect(danishPack.normalizeAnswer('Jeg vil gerne have…')).toBe('jeg vil gerne have');
+    expect(danishPack.normalizeAnswer('Jeg vil gerne have...')).toBe('jeg vil gerne have');
+  });
+
+  test('QA-46: capitalized pronouns I and De are recognized in seed and imported sentences', () => {
+    const midI = tokenizeDanishSentence('Hvor bor I?');
+    expect(midI.find((t) => t.surface === 'I')?.nodeId).toBe('da:pron_i');
+
+    const startIVerb = tokenizeDanishSentence('I kommer fra Spanien.');
+    expect(startIVerb.find((t) => t.surface === 'I')?.nodeId).toBe('da:pron_i');
+
+    const startIPrep = tokenizeDanishSentence('I dag cykler jeg.');
+    expect(startIPrep.find((t) => t.surface === 'I')?.nodeId).toBe('da:i');
+    expect(startIPrep.find((t) => t.surface === 'I')?.mweIds).toContain('da:mwe:i_dag');
+
+    const formalDe = tokenizeDanishSentence('Kan De betale med kort?');
+    expect(formalDe.find((t) => t.surface === 'De')?.nodeId).toBe('da:pron_de_formal');
+
+    // Imported sentences must not misclassify I/De as proper names OR the preceding unknown word as a name
+    const [imported] = tokenizeImportedSentences(['Kender I København og kender De Mikkel?']);
+    const bySurface = new Map(imported!.filter((t) => !t.isPunctuation).map((t) => [t.surface, t]));
+    expect(bySurface.get('Kender')).toMatchObject({ nodeId: 'da:raw:kender' });
+    expect(bySurface.get('Kender')?.isNonLexical).toBeUndefined();
+    expect(bySurface.get('I')).toMatchObject({ nodeId: 'da:pron_i' });
+    expect(bySurface.get('I')?.isNonLexical).toBeUndefined();
+    expect(bySurface.get('De')).toMatchObject({ nodeId: 'da:pron_de_formal' });
+    expect(bySurface.get('De')?.isNonLexical).toBeUndefined();
+    expect(bySurface.get('København')?.isNonLexical).toBe(true);
+    expect(bySurface.get('Mikkel')?.isNonLexical).toBe(true);
+  });
+
+  test('QA-45: seed translations are consistent for Det går nok and the bakery reply is natural', () => {
+    const detGarNokSentences = danishPack.seedContents
+      .flatMap((c) => c.sentences)
+      .filter((s) => s.text.toLowerCase().includes('det går nok'));
+    expect(detGarNokSentences.length).toBe(3);
+    for (const s of detGarNokSentences) {
+      expect(s.translationEs.toLowerCase()).toContain('seguro que sale bien');
+    }
+    const bakery = danishPack.seedContents.find((c) => c.id === 'da-seed-02-bageren')!;
+    expect(bakery.sentences[bakery.sentences.length - 1]!.text).toBe('Ja, det kan du godt. God dag!');
   });
 });
