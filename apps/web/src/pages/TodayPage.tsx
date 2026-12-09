@@ -430,63 +430,45 @@ export function TodayPage() {
           {/* Action buttons */}
           <div className="flex gap-2.5 pt-1">
             {hasSavedSession ? (
-              <>
-                <Link
-                  to="/session"
-                  search={{ mode: savedProgress.mode }}
-                  className="flex h-14 flex-1 items-center justify-center gap-2 rounded-full bg-[var(--ink)] text-base font-bold text-white transition hover:opacity-90"
-                >
-                  <RotateCw className="h-4 w-4" />
-                  Continuar sesión
-                </Link>
-                <Link
-                  to="/session"
-                  search={{ mode: 'rescue_2min' }}
-                  aria-label="Sesión corta de rescate de 2 minutos"
-                  className="flex h-14 w-24 items-center justify-center rounded-full bg-[var(--surface)] text-sm font-bold text-[var(--ink)] transition hover:opacity-90"
-                >
-                  2 min
-                </Link>
-              </>
+              <Link
+                to="/session"
+                search={{ mode: savedProgress.mode }}
+                className="flex h-14 flex-1 items-center justify-center gap-2 rounded-full bg-[var(--ink)] text-base font-bold text-white transition hover:opacity-90"
+              >
+                <RotateCw className="h-4 w-4" />
+                Continuar sesión
+              </Link>
             ) : doneToday ? (
-              <>
-                <Link
-                  to="/session"
-                  search={{ mode: 'standard' }}
-                  className="flex h-12 flex-1 items-center justify-center gap-2 rounded-full border-2 border-[var(--ink)] bg-[var(--bg)] text-sm font-bold text-[var(--ink)] transition hover:bg-[var(--warm)]"
-                >
-                  <Play className="h-4 w-4 fill-current" />
-                  Sesión extra
-                </Link>
-                <Link
-                  to="/session"
-                  search={{ mode: 'rescue_2min' }}
-                  aria-label="Sesión corta de rescate de 2 minutos"
-                  className="flex h-12 w-24 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg)] text-sm font-bold text-[var(--ink)] transition hover:border-[var(--ink)]"
-                >
-                  2 min
-                </Link>
-              </>
+              <Link
+                to="/session"
+                search={{ mode: 'standard' }}
+                className="flex h-12 flex-1 items-center justify-center gap-2 rounded-full border-2 border-[var(--ink)] bg-[var(--bg)] text-sm font-bold text-[var(--ink)] transition hover:bg-[var(--warm)]"
+              >
+                <Play className="h-4 w-4 fill-current" />
+                Sesión extra
+              </Link>
             ) : (
-              <>
-                <Link
-                  to="/session"
-                  search={{ mode: 'standard' }}
-                  className="flex h-14 flex-1 items-center justify-center gap-2 rounded-full bg-[var(--ink)] text-base font-bold text-white transition hover:opacity-90"
-                >
-                  <Play className="h-4 w-4 fill-current" />
-                  Empezar
-                </Link>
-                <Link
-                  to="/session"
-                  search={{ mode: 'rescue_2min' }}
-                  aria-label="Sesión corta de rescate de 2 minutos"
-                  className="flex h-14 w-24 items-center justify-center rounded-full bg-[var(--surface)] text-sm font-bold text-[var(--ink)] transition hover:opacity-90"
-                >
-                  2 min
-                </Link>
-              </>
+              <Link
+                to="/session"
+                search={{ mode: 'standard' }}
+                className="flex h-14 flex-1 items-center justify-center gap-2 rounded-full bg-[var(--ink)] text-base font-bold text-white transition hover:opacity-90"
+              >
+                <Play className="h-4 w-4 fill-current" />
+                Empezar
+              </Link>
             )}
+            <Link
+              to="/session"
+              search={{ mode: 'rescue_2min' }}
+              className={`flex shrink-0 flex-col items-center justify-center rounded-full px-3 text-sm font-bold text-[var(--ink)] transition ${
+                doneToday && !hasSavedSession
+                  ? 'h-12 border border-[var(--border)] bg-[var(--bg)] hover:border-[var(--ink)]'
+                  : 'h-14 bg-[var(--surface)] hover:opacity-90'
+              }`}
+            >
+              <span>Repaso rápido</span>
+              <span className="text-xs font-medium text-[var(--muted)]">2 min</span>
+            </Link>
           </div>
         </section>
 
