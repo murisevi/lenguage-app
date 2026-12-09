@@ -12,7 +12,7 @@ import {
   type SrsCardState,
   type Strand,
 } from '../domain/types.ts';
-import { createSchedulerForSkill, makeCardKey } from '../srs/engine.ts';
+import { createSchedulerForSkill, makeCardKey, toLocalDayKey } from '../srs/engine.ts';
 
 const MS_PER_DAY = 86_400_000;
 
@@ -189,6 +189,31 @@ export function hasPlayableTrials(contrast: PhonologicalContrast): boolean {
       (speaker) => speaker.isNative && Boolean(speaker.audioUrlA) && Boolean(speaker.audioUrlB)
     )
   );
+}
+
+/**
+ * The first local day after `now` with scheduled cards, and how many cards fall due that day.
+ * Cards the learner marked as known are left out, as in `getDueCardsSorted`.
+ */
+export function getNextReviewForecast(
+  projection: LearnerProjection,
+  now: Date,
+  timeZoneOffsetMinutes?: number
+): { dayKey: string; count: number } | null {
+  const nowMs = now.getTime();
+  let earliestMs = Infinity;
+  const countByDay = new Map<string, number>();
+  for (const card of projection.cards.values()) {
+    if (projection.nodes.get(card.nodeId)?.explicitKnownOverride) continue;
+    const dueMs = Date.parse(card.dueAt);
+    if (!(dueMs > nowMs)) continue;
+    earliestMs = Math.min(earliestMs, dueMs);
+    const dayKey = toLocalDayKey(dueMs, timeZoneOffsetMinutes);
+    countByDay.set(dayKey, (countByDay.get(dayKey) ?? 0) + 1);
+  }
+  if (earliestMs === Infinity) return null;
+  const dayKey = toLocalDayKey(earliestMs, timeZoneOffsetMinutes);
+  return { dayKey, count: countByDay.get(dayKey) ?? 0 };
 }
 
 export function getDueCardsSorted(

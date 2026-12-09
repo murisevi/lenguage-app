@@ -3,6 +3,7 @@ import {
   ContentItemSchema,
   DEFAULT_LEARNER_PREFERENCES,
   getDueCardsSorted,
+  getNextReviewForecast,
   LearnerPreferencesSchema,
   LearningEventSchema,
   makeCardKey,
@@ -592,5 +593,40 @@ describe('packages/core · Token-based cloze masking & timing constants (QA-05, 
   test('exports expected default reaction time compensation constants', () => {
     expect(REACTION_TIME_OFFSET_SEC).toBe(0.25);
     expect(REACTION_TIME_OFFSET_MS).toBe(250);
+  });
+});
+
+describe('next review forecast', () => {
+  const enrolAndPass = (nodeId: string, id: number, at: string): LearningEvent[] => [
+    { ...meta(at, String(id)), kind: 'card_enrolled', payload: { nodeId, skill: 'listening_meaning', source: 'seed' } },
+    { ...meta(at, String(id + 1)), kind: 'recall_review', payload: { nodeId, skill: 'listening_meaning', passed: true, latencyMs: 2000 } },
+  ];
+
+  test('counts every future card on the local day of the earliest one, skipping due and known cards', () => {
+    const at = '2026-12-01T10:00:00.000Z';
+    const events: LearningEvent[] = [
+      ...enrolAndPass('da:hej', 1, at),
+      ...enrolAndPass('da:kaffe', 3, at),
+      ...enrolAndPass('da:ja', 5, at),
+      { ...meta(at, '7'), kind: 'node_marked_known', payload: { nodeId: 'da:ja', known: true } },
+      { ...meta(at, '8'), kind: 'card_enrolled', payload: { nodeId: 'da:tak', skill: 'listening_meaning', source: 'seed' } },
+    ];
+    const now = new Date('2026-12-01T10:05:00.000Z');
+    const projection = projectLearnerState(events, DEFAULT_LEARNER_PREFERENCES, now, { timeZoneOffsetMinutes: 0 });
+    const hejDue = projection.cards.get(makeCardKey('da:hej', 'listening_meaning'))!.dueAt;
+    expect(Date.parse(hejDue)).toBeGreaterThan(now.getTime());
+
+    expect(getNextReviewForecast(projection, now, 0)).toEqual({ dayKey: toLocalDayKey(Date.parse(hejDue), 0), count: 2 });
+  });
+
+  test('returns null when no card is scheduled after now', () => {
+    const at = '2026-12-01T10:00:00.000Z';
+    const events: LearningEvent[] = [
+      { ...meta(at, '1'), kind: 'card_enrolled', payload: { nodeId: 'da:tak', skill: 'listening_meaning', source: 'seed' } },
+    ];
+    const now = new Date('2026-12-01T10:05:00.000Z');
+    const projection = projectLearnerState(events, DEFAULT_LEARNER_PREFERENCES, now, { timeZoneOffsetMinutes: 0 });
+
+    expect(getNextReviewForecast(projection, now, 0)).toBeNull();
   });
 });
