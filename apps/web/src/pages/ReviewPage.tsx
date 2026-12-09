@@ -84,7 +84,7 @@ export function ReviewPage() {
   const groups = useMemo(() => courseVocabulary(pack), [pack]);
   const studied = useMemo(() => studiedVocabulary(groups, events, nodeMap), [groups, events, nodeMap]);
   const scopes = useMemo(() => practiceScopes(studied), [studied]);
-  const forecast = useMemo(() => getNextReviewForecast(projection, now), [projection, now]);
+  const forecast = useMemo(() => getNextReviewForecast(projection, pack, now), [projection, pack, now]);
   const [scopeValue, setScopeValue] = useState('');
   const [round, setRound] = useState<VocabularyWord[] | null>(null);
   if (!historyLoaded) return <p role="status">Cargando tu historial…</p>;

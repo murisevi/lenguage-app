@@ -13,6 +13,7 @@ import {
   type Strand,
 } from '../domain/types.ts';
 import { createSchedulerForSkill, makeCardKey, toLocalDayKey } from '../srs/engine.ts';
+import { isLearnerDefinedNodeId } from '../utils/id.ts';
 
 const MS_PER_DAY = 86_400_000;
 
@@ -192,19 +193,30 @@ export function hasPlayableTrials(contrast: PhonologicalContrast): boolean {
 }
 
 /**
+ * Whether a card's word can still be shown: it is in the pack, or the learner defined it from an
+ * imported text. Cards left behind by words removed from the pack cannot be reviewed.
+ */
+export function reviewableNodeFilter(pack: Pick<LanguagePack, 'nodes'>): (nodeId: string) => boolean {
+  const packNodeIds = new Set(pack.nodes.map((node) => node.id));
+  return (nodeId) => packNodeIds.has(nodeId) || isLearnerDefinedNodeId(nodeId);
+}
+
+/**
  * The first local day after `now` with scheduled cards, and how many cards fall due that day.
- * Cards the learner marked as known are left out, as in `getDueCardsSorted`.
+ * Cards the learner marked as known, and cards whose word left the pack, are left out.
  */
 export function getNextReviewForecast(
   projection: LearnerProjection,
+  pack: Pick<LanguagePack, 'nodes'>,
   now: Date,
   timeZoneOffsetMinutes?: number
 ): { dayKey: string; count: number } | null {
   const nowMs = now.getTime();
+  const canReview = reviewableNodeFilter(pack);
   let earliestMs = Infinity;
   const countByDay = new Map<string, number>();
   for (const card of projection.cards.values()) {
-    if (projection.nodes.get(card.nodeId)?.explicitKnownOverride) continue;
+    if (projection.nodes.get(card.nodeId)?.explicitKnownOverride || !canReview(card.nodeId)) continue;
     const dueMs = Date.parse(card.dueAt);
     if (!(dueMs > nowMs)) continue;
     earliestMs = Math.min(earliestMs, dueMs);
@@ -273,7 +285,9 @@ export function planDailySession({
   mode = 'standard',
 }: PlanSessionInput): DailySessionPlan {
   const effectivePrefs = prefs ?? projection.preferences ?? DEFAULT_LEARNER_PREFERENCES;
-  const allDue = getDueCardsSorted(projection, effectivePrefs, now);
+  // Count and queue only cards the review screen can show, so «N pendientes» matches the round.
+  const canReview = reviewableNodeFilter(pack);
+  const allDue = getDueCardsSorted(projection, effectivePrefs, now).filter((card) => canReview(card.nodeId));
   const weeklyTargets = getWeeklyStrandTargets(projection.stage, effectivePrefs.dailyMinutes);
   const remainingNewQuota = Math.max(0, effectivePrefs.maxNewPerDay - projection.newEnrolledToday);
   const doneToday =

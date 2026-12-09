@@ -18,6 +18,7 @@ import {
   TranslateRequestSchema,
   TranslateResponseSchema,
   type ContentItem,
+  type KnowledgeNode,
   type LanguagePack,
   type LearningEvent,
   type PhonologicalContrast,
@@ -543,7 +544,9 @@ describe('packages/core · Session planner QA fixes (QA-07, QA-13, QA-22, QA-27,
       })),
     ];
     const proj = projectLearnerState(events, DEFAULT_LEARNER_PREFERENCES, now, { timeZoneOffsetMinutes: 0 });
-    const plan = planDailySession({ projection: proj, pack: makePack(), now });
+    // The due cards must belong to words in the pack, or the planner leaves them out.
+    const pack = packWith(...Array.from({ length: 30 }, (_, i) => `da:due${i}`));
+    const plan = planDailySession({ projection: proj, pack, now });
 
     expect(plan.isReviewBacklogged).toBe(true);
     expect(plan.blocks.find((b) => b.kind === 'input')).toBeUndefined();
@@ -596,6 +599,11 @@ describe('packages/core · Token-based cloze masking & timing constants (QA-05, 
   });
 });
 
+function packWith(...ids: string[]): LanguagePack {
+  const node = (id: string): KnowledgeNode => ({ id, languageId: 'da-DK', kind: 'lemma', canonicalKey: id, display: id.slice(3), glossEs: id });
+  return makePack({ nodes: ids.map(node) });
+}
+
 describe('next review forecast', () => {
   const enrolAndPass = (nodeId: string, id: number, at: string): LearningEvent[] => [
     { ...meta(at, String(id)), kind: 'card_enrolled', payload: { nodeId, skill: 'listening_meaning', source: 'seed' } },
@@ -616,7 +624,7 @@ describe('next review forecast', () => {
     const hejDue = projection.cards.get(makeCardKey('da:hej', 'listening_meaning'))!.dueAt;
     expect(Date.parse(hejDue)).toBeGreaterThan(now.getTime());
 
-    expect(getNextReviewForecast(projection, now, 0)).toEqual({ dayKey: toLocalDayKey(Date.parse(hejDue), 0), count: 2 });
+    expect(getNextReviewForecast(projection, packWith('da:hej', 'da:kaffe', 'da:ja', 'da:tak'), now, 0)).toEqual({ dayKey: toLocalDayKey(Date.parse(hejDue), 0), count: 2 });
   });
 
   test('returns null when no card is scheduled after now', () => {
@@ -627,6 +635,36 @@ describe('next review forecast', () => {
     const now = new Date('2026-12-01T10:05:00.000Z');
     const projection = projectLearnerState(events, DEFAULT_LEARNER_PREFERENCES, now, { timeZoneOffsetMinutes: 0 });
 
-    expect(getNextReviewForecast(projection, now, 0)).toBeNull();
+    expect(getNextReviewForecast(projection, packWith('da:tak'), now, 0)).toBeNull();
+  });
+});
+
+describe('cards whose word is no longer in the pack', () => {
+  const enrol = (nodeId: string, id: string, at = '2026-12-01T10:00:00.000Z'): LearningEvent =>
+    ({ ...meta(at, id), kind: 'card_enrolled', payload: { nodeId, skill: 'listening_meaning', source: 'seed' } });
+  const now = new Date('2026-12-02T10:00:00.000Z');
+
+  test('are neither counted as pending nor queued in the review round', () => {
+    const projection = projectLearnerState([enrol('da:ko', '1'), enrol('da:hej', '2')], DEFAULT_LEARNER_PREFERENCES, now, { timeZoneOffsetMinutes: 0 });
+    const plan = planDailySession({ projection, pack: packWith('da:hej'), now, mode: 'rescue_2min' });
+
+    expect(plan.dueCount).toBe(1);
+    expect(plan.blocks.find((block) => block.kind === 'review')?.dueCards?.map((card) => card.nodeId)).toEqual(['da:hej']);
+  });
+
+  test('do not hide words the learner defined from imported texts', () => {
+    const projection = projectLearnerState([enrol('da:raw:smørrebrød', '1')], DEFAULT_LEARNER_PREFERENCES, now, { timeZoneOffsetMinutes: 0 });
+
+    expect(planDailySession({ projection, pack: packWith(), now, mode: 'rescue_2min' }).dueCount).toBe(1);
+  });
+
+  test('are left out of the next review forecast', () => {
+    const at = '2026-12-02T09:58:00.000Z';
+    const pass = (nodeId: string, id: string): LearningEvent =>
+      ({ ...meta(at, id), kind: 'recall_review', payload: { nodeId, skill: 'listening_meaning', passed: true, latencyMs: 2000, replays: 0 } });
+    const events = [enrol('da:ko', '1', at), pass('da:ko', '2'), enrol('da:hej', '3', at), pass('da:hej', '4')];
+    const projection = projectLearnerState(events, DEFAULT_LEARNER_PREFERENCES, now, { timeZoneOffsetMinutes: 0 });
+
+    expect(getNextReviewForecast(projection, packWith('da:hej'), now, 0)?.count).toBe(1);
   });
 });
