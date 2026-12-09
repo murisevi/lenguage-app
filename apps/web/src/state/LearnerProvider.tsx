@@ -12,6 +12,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import {
   createEventId,
   DEFAULT_LEARNER_PREFERENCES,
+  getCourseProgress,
   isLearnerDefinedNodeId,
   learnerDefinedSurface,
   makeCardKey,
@@ -20,6 +21,8 @@ import {
   SYNCED_PREFERENCE_KEYS,
   type CardEnrollmentSource,
   type ContentItem,
+  type CourseProgressSummary,
+  type CourseUnitCompletedEvent,
   type DailySessionPlan,
   type DictationAttemptEvent,
   type FeedbackProvider,
@@ -131,6 +134,7 @@ interface LearnerContextValue {
   now: Date;
   preferences: LearnerPreferences;
   projection: LearnerProjection;
+  courseProgress: CourseProgressSummary;
   sessionPlan: DailySessionPlan;
   rescuePlan: DailySessionPlan;
   /** Remaining new cards allowed today under `preferences.maxNewPerDay` (QA-07). */
@@ -160,6 +164,7 @@ interface LearnerContextValue {
     lookedUpNodeIds: Set<NodeId>;
   }) => Promise<{ implicitCount: number }>;
   recordSessionCompleted: (payload: SessionCompletedEvent['payload']) => Promise<string>;
+  recordCourseUnitCompleted: (payload: CourseUnitCompletedEvent['payload']) => Promise<string>;
   recordNumberDrillAttempt: (payload: NumberDrillAttemptEvent['payload']) => Promise<string>;
   recordDictationAttempt: (payload: DictationAttemptEvent['payload']) => Promise<string>;
   saveImportedContent: (item: ContentItem, media?: MediaInput) => Promise<void>;
@@ -430,6 +435,11 @@ export function LearnerProvider({ children }: { children: ReactNode }) {
     }
     return map;
   }, [pack, importedContents, projection.cards, projection.customNodes]);
+
+  const courseProgress = useMemo(
+    () => getCourseProgress(pack, projection),
+    [pack, projection]
+  );
 
   const sessionPlan = useMemo(
     () =>
@@ -783,6 +793,22 @@ export function LearnerProvider({ children }: { children: ReactNode }) {
     [appendEvent]
   );
 
+  const recordCourseUnitCompleted = useCallback(
+    (payload: CourseUnitCompletedEvent['payload']) =>
+      appendEvent({
+        kind: 'course_unit_completed',
+        payload: {
+          ...payload,
+          durationMs: Math.max(0, Math.round(payload.durationMs)),
+          practiceScore:
+            payload.practiceScore !== undefined
+              ? Math.min(1, Math.max(0, Number(payload.practiceScore.toFixed(3))))
+              : undefined,
+        },
+      }),
+    [appendEvent]
+  );
+
   const recordNumberDrillAttempt = useCallback(
     (payload: NumberDrillAttemptEvent['payload']) =>
       appendEvent({
@@ -1022,6 +1048,7 @@ export function LearnerProvider({ children }: { children: ReactNode }) {
     now,
     preferences,
     projection,
+    courseProgress,
     sessionPlan,
     rescuePlan,
     remainingNewToday,
@@ -1038,6 +1065,7 @@ export function LearnerProvider({ children }: { children: ReactNode }) {
     enrollNodes,
     completeContentWithImplicitExposures,
     recordSessionCompleted,
+    recordCourseUnitCompleted,
     recordNumberDrillAttempt,
     recordDictationAttempt,
     saveImportedContent,

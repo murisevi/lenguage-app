@@ -6,12 +6,14 @@ import {
   Outlet,
 } from '@tanstack/react-router';
 import { AppShell } from './components/Layout.tsx';
+import { CoursePage } from './pages/CoursePage.tsx';
 import { EarPage } from './pages/EarPage.tsx';
 import { LibraryPage } from './pages/LibraryPage.tsx';
 import { ProgressPage } from './pages/ProgressPage.tsx';
 import { ReaderPage } from './pages/ReaderPage.tsx';
 import { SessionPage } from './pages/SessionPage.tsx';
 import { TodayPage } from './pages/TodayPage.tsx';
+import { UnitPage } from './pages/UnitPage.tsx';
 
 function NotFoundPage() {
   return (
@@ -44,6 +46,18 @@ const todayRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
   component: TodayPage,
+});
+
+const courseRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/course',
+  component: CoursePage,
+});
+
+const unitRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/course/$unitId',
+  component: UnitPage,
 });
 
 const libraryRoute = createRoute({
@@ -81,6 +95,8 @@ const progressRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([
   todayRoute,
+  courseRoute,
+  unitRoute,
   libraryRoute,
   readerRoute,
   earRoute,

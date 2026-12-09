@@ -3,6 +3,7 @@ import type {
   ContentSentence,
   ContentSourceType,
   ContentToken,
+  CourseModule,
   GrammarNote,
   KnowledgeNode,
   LanguageId,
@@ -116,6 +117,8 @@ export interface LanguagePack {
   readonly grammarNotes: GrammarNote[];
   readonly contrasts: PhonologicalContrast[];
   readonly seedContents: ContentItem[];
+  /** Guided course curriculum organized in modules and progressive units. */
+  readonly course?: CourseModule[];
   /** Short notes for proper names used in the course content (e.g. «København» → «Copenhague»). */
   readonly properNames?: Readonly<Record<string, string>>;
   readonly milestones: ProficiencyMilestone[];

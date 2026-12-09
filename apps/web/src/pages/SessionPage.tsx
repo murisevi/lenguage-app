@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  findCourseUnitByDialogueId,
   isLearnerDefinedNodeId,
   learnerDefinedNodeId,
   maskClozeSentence,
@@ -878,6 +879,38 @@ function SessionRunner() {
                   ¿Qué palabra oyes?
                 </h1>
 
+                {!percResult && (
+                  <details className="mt-2 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs">
+                    <summary className="cursor-pointer font-bold text-[var(--ink)]">
+                      {contrast.title} · escuchar ejemplo antes de probar
+                    </summary>
+                    <p className="mt-1.5 leading-relaxed text-[var(--muted)]">
+                      {contrast.descriptionEs}
+                    </p>
+                    <p className="mt-1 leading-relaxed text-[var(--ink)]/85">
+                      {contrast.articulationTipEs}
+                    </p>
+                    <div className="mt-2.5 grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => audio.play([{ url: speaker.urls.A }])}
+                        className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full border border-[var(--ink)]/40 bg-[var(--bg)] px-2.5 text-xs font-bold"
+                      >
+                        <Volume2 className="h-3.5 w-3.5 flex-none" />
+                        <span lang={pack.id}>{pair.wordA.text}</span> ({pair.wordA.glossEs})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => audio.play([{ url: speaker.urls.B }])}
+                        className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full border border-[var(--ink)]/40 bg-[var(--bg)] px-2.5 text-xs font-bold"
+                      >
+                        <Volume2 className="h-3.5 w-3.5 flex-none" />
+                        <span lang={pack.id}>{pair.wordB.text}</span> ({pair.wordB.glossEs})
+                      </button>
+                    </div>
+                  </details>
+                )}
+
                 <div className="my-7 flex flex-col items-center gap-2">
                   <button
                     type="button"
@@ -1517,39 +1550,44 @@ function SessionRunner() {
         ))}
 
       {/* BLOCK 4: PRODUCTION (IMMEDIATE FEEDBACK WRITING) */}
-      {currentBlock.kind === 'production' && (
-        <div className="flex flex-1 flex-col gap-4">
-          <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">
-            Producir · escritura con corrección
-          </p>
-          <h1 className="font-display text-2xl font-extrabold tracking-tight">
-            {blockContent?.reflectionPromptEs ?? 'Escribe 1–2 frases en danés sobre lo que has estudiado hoy.'}
-          </h1>
+      {currentBlock.kind === 'production' && (() => {
+        const linkedUnit = blockContent ? findCourseUnitByDialogueId(pack, blockContent.id)?.unit : undefined;
+        return (
+          <div className="flex flex-1 flex-col gap-4">
+            <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">
+              Producir · escritura con corrección
+            </p>
+            <h1 className="font-display text-2xl font-extrabold tracking-tight">
+              {blockContent?.reflectionPromptEs ?? 'Escribe 1–2 frases en danés sobre lo que has estudiado hoy.'}
+            </h1>
 
-          <WritingPractice
-            large
-            contentId={blockContent?.id}
-            prompt={blockContent?.reflectionPromptEs ?? 'Producción libre'}
-            placeholder="Ej. Jeg vil gerne have en kaffe, tak."
-            onSubmitted={() => {
-              setProdSubmitted(true);
-              setStats((s) => ({ ...s, writingDone: true }));
-              const elapsedMin = Math.min(45, Math.max(0.25, (Date.now() - stepStartMs) / 60_000));
-              addStrandMinutes('output', elapsedMin);
-            }}
-          />
+            <WritingPractice
+              large
+              contentId={blockContent?.id}
+              prompt={blockContent?.reflectionPromptEs ?? 'Producción libre'}
+              placeholder={linkedUnit?.production?.placeholderEs ?? 'Ej. Jeg vil gerne have en kaffe, tak.'}
+              starterFrames={linkedUnit?.production?.starterFrames}
+              wordBank={linkedUnit?.production?.wordBank}
+              onSubmitted={() => {
+                setProdSubmitted(true);
+                setStats((s) => ({ ...s, writingDone: true }));
+                const elapsedMin = Math.min(45, Math.max(0.25, (Date.now() - stepStartMs) / 60_000));
+                addStrandMinutes('output', elapsedMin);
+              }}
+            />
 
-          <div className="mt-auto flex gap-2 pt-4">
-            <button
-              type="button"
-              onClick={() => advanceBlock(currentBlock.id, prodSubmitted)}
-              className="flex h-14 w-full items-center justify-center rounded-full bg-[var(--ink)] text-base font-bold text-white"
-            >
-              {prodSubmitted ? 'Continuar' : 'Saltar por hoy'}
-            </button>
+            <div className="mt-auto flex gap-2 pt-4">
+              <button
+                type="button"
+                onClick={() => advanceBlock(currentBlock.id, prodSubmitted)}
+                className="flex h-14 w-full items-center justify-center rounded-full bg-[var(--ink)] text-base font-bold text-white"
+              >
+                {prodSubmitted ? 'Continuar' : 'Saltar por hoy'}
+              </button>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* BLOCK 5: FLUENCY / SHADOWING */}
       {currentBlock.kind === 'fluency' &&

@@ -240,6 +240,8 @@ export function projectLearnerState(
   const contrasts = new Map<string, ContrastStats>();
   const completedContentIds = new Set<ContentId>();
   const contentLastCompletedAt = new Map<ContentId, string>();
+  const completedUnitIds = new Set<string>();
+  const unitLastCompletedAt = new Map<string, string>();
   const weeklyMinutesByStrand: Record<Strand, number> = {
     input: 0,
     study: 0,
@@ -588,6 +590,17 @@ export function projectLearnerState(
         creditMinutes(eventMs, dayNum, strand, minutes, true);
         break;
       }
+
+      case 'course_unit_completed': {
+        const { unitId, durationMs, outcome } = event.payload;
+        completedUnitIds.add(unitId);
+        unitLastCompletedAt.set(unitId, event.createdAt);
+        if (outcome === 'completed' && durationMs > 0) {
+          const mins = Math.min(Math.max(durationMs / MS_PER_MINUTE, 0.5), 90);
+          creditMinutes(eventMs, dayNum, 'study', mins);
+        }
+        break;
+      }
     }
   }
 
@@ -679,6 +692,8 @@ export function projectLearnerState(
     nodes,
     contrasts,
     completedContentIds,
+    completedUnitIds,
+    unitLastCompletedAt,
     weeklyMinutesByStrand,
     monthlyMinutesInApp: Math.round(monthlyMinutesInApp * 10) / 10,
     monthlyMinutesExternal: Math.round(monthlyMinutesExternal * 10) / 10,

@@ -1,4 +1,5 @@
 export { danishPack, tokenizeDanishSentence } from './pack.ts';
+export { DANISH_COURSE_MODULES, collectDanishCourseAudioClips } from './course/curriculum.ts';
 export { DANISH_CONTRASTS } from './phonology/contrasts.ts';
 export { DANISH_GRAMMAR_NOTES } from './grammar/notes.ts';
 export { explainDanishInContext } from './grammar/tutor.ts';

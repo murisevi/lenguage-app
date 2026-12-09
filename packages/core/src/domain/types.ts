@@ -154,6 +154,104 @@ export interface PhonologicalContrast {
 }
 
 // ============================================================================
+// Guided Course Curriculum (Modules -> Units -> Theory, Guided Drills, Dialogue)
+// ============================================================================
+
+export interface TheoryExample {
+  target: string;
+  translationEs: string;
+  highlight?: string;
+  ipa?: string;
+  noteEs?: string;
+  audioUrl?: string;
+}
+
+export interface TheoryCard {
+  id: string;
+  titleEs: string;
+  badgeEs?: string;
+  bodyEs: string;
+  pointsEs?: { label: string; detailEs: string }[];
+  examples: TheoryExample[];
+  tipEs?: string;
+}
+
+export type GuidedPracticeItem =
+  | {
+      id: string;
+      kind: 'listen_choose';
+      promptEs: string;
+      audioText: string;
+      audioUrl?: string;
+      cueEs?: string;
+      options: { label: string; sublabelEs?: string }[];
+      correctIndex: number;
+      explanationEs: string;
+    }
+  | {
+      id: string;
+      kind: 'build_sentence';
+      promptEs: string;
+      translationEs: string;
+      tokens: string[];
+      anchorPrefix?: string[];
+      audioText: string;
+      audioUrl?: string;
+      explanationEs: string;
+    }
+  | {
+      id: string;
+      kind: 'fill_choice';
+      promptEs: string;
+      before: string;
+      after: string;
+      translationEs: string;
+      options: string[];
+      correctIndex: number;
+      audioText: string;
+      audioUrl?: string;
+      explanationEs: string;
+    };
+
+export interface ProductionScaffold {
+  promptEs: string;
+  placeholderEs: string;
+  starterFrames: string[];
+  wordBank: string[];
+}
+
+export interface CourseUnit {
+  id: string;
+  moduleId: string;
+  order: number;
+  code: string;
+  titleEs: string;
+  subtitleEs: string;
+  objectiveEs: string;
+  cefrBand: CefrBand;
+  kind: 'foundations' | 'lesson';
+  estimatedMinutes: number;
+  grammarNoteIds?: string[];
+  contrastIds?: string[];
+  keyNodeIds: NodeId[];
+  theoryCards: TheoryCard[];
+  practiceItems: GuidedPracticeItem[];
+  dialogueContentId?: ContentId;
+  production?: ProductionScaffold;
+}
+
+export interface CourseModule {
+  id: string;
+  order: number;
+  code: string;
+  titleEs: string;
+  subtitleEs: string;
+  cefrBand: CefrBand;
+  recommendedFirst?: boolean;
+  units: CourseUnit[];
+}
+
+// ============================================================================
 // Event Sourcing: Immutable Append-Only Learning Events
 // ============================================================================
 
@@ -341,6 +439,17 @@ export interface ExternalInputEvent extends BaseLearningEvent {
   };
 }
 
+/** Completion (or explicit skip) of a guided course unit. */
+export interface CourseUnitCompletedEvent extends BaseLearningEvent {
+  kind: 'course_unit_completed';
+  payload: {
+    unitId: string;
+    durationMs: number;
+    outcome: 'completed' | 'skipped';
+    practiceScore?: number;
+  };
+}
+
 export type LearningEvent =
   | CardEnrolledEvent
   | RecallReviewEvent
@@ -356,7 +465,8 @@ export type LearningEvent =
   | ExternalInputEvent
   | NumberDrillAttemptEvent
   | PreferencesUpdatedEvent
-  | SessionCompletedEvent;
+  | SessionCompletedEvent
+  | CourseUnitCompletedEvent;
 
 // ============================================================================
 // Learner Preferences & Projections
@@ -465,6 +575,8 @@ export interface LearnerProjection {
   nodes: Map<NodeId, NodeProgress>;
   contrasts: Map<string, ContrastStats>;
   completedContentIds: Set<ContentId>;
+  completedUnitIds: Set<string>;
+  unitLastCompletedAt: Map<string, string>;
   weeklyMinutesByStrand: Record<Strand, number>;
   monthlyMinutesInApp: number;
   monthlyMinutesExternal: number;

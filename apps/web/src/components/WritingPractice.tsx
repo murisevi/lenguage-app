@@ -1,5 +1,5 @@
 import { AlertCircle, CloudOff, Plus, Send, Sparkles } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { makeCardKey, type WritingFeedback } from '@lenguage/core';
 import { useLearner } from '../state/LearnerProvider.tsx';
 
@@ -161,6 +161,9 @@ interface WritingPracticeProps {
   contentId?: string;
   placeholder?: string;
   large?: boolean;
+  /** Optional A0 scaffold: starter sentence frames and word chips inserted into the input on tap. */
+  starterFrames?: string[];
+  wordBank?: string[];
   onSubmitted?: () => void;
 }
 
@@ -176,14 +179,41 @@ interface SentWritingState {
  * Short written answer with immediate feedback. The answer is stored locally first; without a
  * connection it stays queued and the correction appears here (and in Progreso) after reconnecting.
  */
-export function WritingPractice({ prompt, contentId, placeholder = 'Escribe aquí en danés…', large = false, onSubmitted }: WritingPracticeProps) {
+export function WritingPractice({
+  prompt,
+  contentId,
+  placeholder = 'Escribe aquí en danés…',
+  large = false,
+  starterFrames,
+  wordBank,
+  onSubmitted,
+}: WritingPracticeProps) {
   const { pack, projection, submitWriting } = useLearner();
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [slow, setSlow] = useState(false);
   const [sent, setSent] = useState<SentWritingState | null>(null);
+  const [showScaffold, setShowScaffold] = useState(true);
   const startedAt = useRef<number | null>(null);
   const sendingRef = useRef(false);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    setShowScaffold(true);
+  }, [prompt]);
+
+  const insertSnippet = (snippet: string, mode: 'append' | 'replace_or_append') => {
+    startedAt.current ??= Date.now();
+    setText((prev) => {
+      const clean = snippet.replace(/___/g, '').replace(/\s+/g, ' ').trim();
+      if (!prev.trim() || (mode === 'replace_or_append' && prev.trim().length < 2)) {
+        return clean.slice(0, MAX_WRITING_LENGTH);
+      }
+      const sep = prev.endsWith(' ') || prev.endsWith('\n') ? '' : ' ';
+      return `${prev}${sep}${clean}`.slice(0, MAX_WRITING_LENGTH);
+    });
+    textareaRef.current?.focus();
+  };
 
   const stored = sent ? projection.productionSubmissions.find((entry) => entry.eventId === sent.submissionId) : undefined;
   const feedback = stored?.feedback ?? sent?.feedback ?? null;
@@ -261,10 +291,73 @@ export function WritingPractice({ prompt, contentId, placeholder = 'Escribe aqu�
     );
   }
 
+  const hasScaffold = Boolean((starterFrames && starterFrames.length > 0) || (wordBank && wordBank.length > 0));
+
   return (
     <form onSubmit={(event) => void submit(event)} className="flex flex-col gap-2.5">
+      {hasScaffold && (
+        <div className="rounded-2xl border border-[var(--border)] bg-[var(--warm)]/60 p-3.5 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-bold text-[var(--ink)]">Apoyo opcional para arrancar</span>
+            <button
+              type="button"
+              onClick={() => setShowScaffold((v) => !v)}
+              className="rounded-full bg-[var(--surface)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--muted)] hover:text-[var(--ink)]"
+            >
+              {showScaffold ? 'Ocultar ayuda' : 'Ver ayuda'}
+            </button>
+          </div>
+          {showScaffold && (
+            <div className="mt-2.5 flex flex-col gap-2.5">
+              {starterFrames && starterFrames.length > 0 && (
+                <div className="flex flex-col gap-1.5">
+                  <p className="text-[11px] font-semibold text-[var(--muted)]">
+                    Plantillas (toca para copiar y completar):
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {starterFrames.map((frame, i) => (
+                      <button
+                        key={i}
+                        type="button"
+                        disabled={sending}
+                        lang={pack.id}
+                        onClick={() => insertSnippet(frame, 'replace_or_append')}
+                        className="rounded-xl border border-[var(--ink)]/25 bg-[var(--surface)] px-2.5 py-1.5 text-left text-xs font-semibold text-[var(--ink)] transition hover:border-[var(--ink)] disabled:opacity-50"
+                      >
+                        {frame}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {wordBank && wordBank.length > 0 && (
+                <div className="flex flex-col gap-1.5">
+                  <p className="text-[11px] font-semibold text-[var(--muted)]">
+                    Palabras útiles de esta unidad:
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {wordBank.map((word, i) => (
+                      <button
+                        key={i}
+                        type="button"
+                        disabled={sending}
+                        lang={pack.id}
+                        onClick={() => insertSnippet(word, 'append')}
+                        className="rounded-full border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-xs font-bold text-[var(--ink)] transition hover:border-[var(--ink)] disabled:opacity-50"
+                      >
+                        + {word}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
       <div className="flex flex-col gap-1">
         <textarea
+          ref={textareaRef}
           rows={large ? 4 : 3}
           maxLength={MAX_WRITING_LENGTH}
           lang={pack.id}

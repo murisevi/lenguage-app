@@ -1,7 +1,7 @@
 import { Link, useNavigate } from '@tanstack/react-router';
 import { CheckCircle2, FilePlus2, Pencil, Sparkles, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { computeContentCoverage } from '@lenguage/core';
+import { computeContentCoverage, findCourseUnitByDialogueId } from '@lenguage/core';
 import { ImportDialog } from '../components/ImportDialog.tsx';
 import { useLearner } from '../state/LearnerProvider.tsx';
 
@@ -182,7 +182,11 @@ export function LibraryPage() {
       </div>
 
       <p className="text-xs text-[var(--muted)]">
-        En etapa A0, los diálogos del curso introducen sus palabras clave paso a paso. A partir de A1+, el objetivo óptimo es 95–98 % de palabras conocidas.
+        Si estás empezando desde cero, te conviene seguir primero la ruta en{' '}
+        <Link to="/course" className="font-bold text-[var(--ink)] underline">
+          Curso
+        </Link>{' '}
+        (teoría + práctica guiada antes de cada diálogo). Importar prensa y pódcasts reales brilla especialmente a partir de A1+.
       </p>
 
       {/* QA-22: Callout when all bundled dialogues have been completed */}
@@ -218,6 +222,7 @@ export function LibraryPage() {
         {filtered.map(({ item, coverage, completed }) => {
           const badge = BAND_BADGE[coverage.band];
           const isNextRecommended = item.id === recommendedId;
+          const courseEntry = findCourseUnitByDialogueId(pack, item.id);
           const isImported =
             item.sourceType === 'imported_article' || item.sourceType === 'imported_podcast';
           const isRenaming = renamingId === item.id;
@@ -260,6 +265,7 @@ export function LibraryPage() {
                     )}
                   </div>
                   <p className="truncate text-xs text-[var(--muted)]">
+                    {courseEntry ? `Unidad ${courseEntry.unit.code} · ` : ''}
                     {item.subtitleEs} · ~{item.estimatedMinutes} min · {item.levelBand}
                     {item.sourceType === 'imported_article' ? ' · Importado' : ''}
                     {item.sourceType === 'imported_podcast' ? ' · Audio importado' : ''}

@@ -7,6 +7,7 @@ import {
   Calendar,
   Cloud,
   CloudOff,
+  GraduationCap,
   RefreshCw,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -24,6 +25,7 @@ const SYNC_LABEL: Record<SyncState, string> = {
 
 const NAV_ITEMS = [
   { to: '/', label: 'Hoy', icon: Calendar },
+  { to: '/course', label: 'Curso', icon: GraduationCap },
   { to: '/library', label: 'Biblioteca', icon: BookOpen },
   { to: '/ear', label: 'Oído', icon: AudioWaveform },
   { to: '/progress', label: 'Progreso', icon: BarChart3 },
@@ -33,8 +35,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const { pack, syncStatus, pendingSyncCount, triggerSync, projection } = useLearner();
 
-  // Hide persistent nav inside distraction-free Session runner
-  const hideChrome = pathname.startsWith('/session');
+  // Hide persistent nav inside distraction-free Session and Unit runners
+  const hideChrome = pathname.startsWith('/session') || pathname.startsWith('/course/');
   if (hideChrome) {
     return (
       <div className="min-h-dvh bg-[var(--bg)] text-[var(--ink)]">
@@ -119,7 +121,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* Mobile Bottom Navigation (Thumb-friendly iPhone PWA bar) */}
       <nav
         aria-label="Secciones"
-        className="pb-safe fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-[var(--border)] bg-[var(--surface)]/95 px-2 pt-1.5 backdrop-blur md:hidden"
+        className="pb-safe fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-[var(--border)] bg-[var(--surface)]/95 px-1 pt-1.5 backdrop-blur md:hidden"
       >
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
@@ -132,12 +134,12 @@ export function AppShell({ children }: { children: ReactNode }) {
             <Link
               key={item.to}
               to={item.to}
-              className={`flex min-h-[46px] flex-col items-center justify-center gap-0.5 text-[11px] ${
+              className={`flex min-h-[46px] flex-col items-center justify-center gap-0.5 text-[10px] ${
                 active ? 'font-bold text-[var(--ink)]' : 'font-medium text-[var(--muted)]'
               }`}
             >
               <span
-                className={`flex h-7 w-14 items-center justify-center rounded-full ${
+                className={`flex h-7 w-11 items-center justify-center rounded-full ${
                   active ? 'bg-[var(--warm)]' : ''
                 }`}
               >

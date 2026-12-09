@@ -55,6 +55,7 @@ const EVENT_KIND_LABEL: Record<string, string> = {
   number_drill_attempt: 'Práctica de números',
   preferences_updated: 'Ajustes de estudio',
   session_completed: 'Sesión completada',
+  course_unit_completed: 'Unidad del curso',
 };
 
 function parseSpanishNumber(raw: string): number {

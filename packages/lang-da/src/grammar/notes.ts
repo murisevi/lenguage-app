@@ -57,6 +57,26 @@ export const DANISH_GRAMMAR_NOTES: GrammarNote[] = [
     ],
   },
   {
+    id: 'da-gram-questions-neg',
+    languageId: 'da-DK',
+    titleEs: 'Preguntas (verbo antes del sujeto) y negación con «ikke»',
+    summaryEs:
+      'Para hacer una pregunta de sí/no, el verbo va primero («Taler du dansk?»). Con palabra interrogativa («hvad, hvor, hvem»), el verbo va justo detrás («Hvor bor du?»). Para negar, «ikke» va siempre DESPUÉS del verbo conjugado.',
+    cefrBand: 'A0',
+    examples: [
+      {
+        target: 'Taler du dansk? · Hvor bor du?',
+        translationEs: '¿Hablas danés? · ¿Dónde vives?',
+        highlight: 'Taler du',
+      },
+      {
+        target: 'Jeg forstår ikke. · Jeg bor ikke i Nørrebro.',
+        translationEs: 'No entiendo. · No vivo en Nørrebro.',
+        highlight: 'forstår ikke',
+      },
+    ],
+  },
+  {
     id: 'da-gram-compounds',
     languageId: 'da-DK',
     titleEs: 'Sustantivos compuestos: se leen de atrás hacia delante',

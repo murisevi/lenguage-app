@@ -6,6 +6,7 @@ import type {
   LanguagePack,
   OrthographyHint,
 } from '@lenguage/core';
+import { DANISH_COURSE_MODULES } from './course/curriculum.ts';
 import { DANISH_GRAMMAR_NOTES } from './grammar/notes.ts';
 import { explainDanishInContext } from './grammar/tutor.ts';
 import { buildDanishImportedContent } from './import/text.ts';
@@ -103,6 +104,7 @@ export const danishPack: LanguagePack = {
   contrasts: DANISH_CONTRASTS,
   properNames: DANISH_SEED_PROPER_NAMES,
   seedContents,
+  course: DANISH_COURSE_MODULES,
   listeningLab: {
     dictation: buildDanishDictation(seedContents),
     numberModes: DANISH_NUMBER_MODES,

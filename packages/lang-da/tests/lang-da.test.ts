@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { computeContentCoverage, findReinforcementNodes, maskClozeSentence, projectLearnerState } from '@lenguage/core';
 import {
+  DANISH_COURSE_MODULES,
   DANISH_SEED_PROPER_NAMES,
   danishPack,
   explainDanishInContext,
@@ -283,5 +286,81 @@ describe('lang-da · seed lexicon integrity, cloze masking & capitalized pronoun
     }
     const bakery = danishPack.seedContents.find((c) => c.id === 'da-seed-02-bageren')!;
     expect(bakery.sentences[bakery.sentences.length - 1]!.text).toBe('Ja, det kan du godt. God dag!');
+  });
+});
+
+describe('lang-da · guided course curriculum & audio integrity', () => {
+  test('every unit references valid nodes, grammar notes, contrasts, dialogues, exercises, and existing MP3 clips', () => {
+    const nodeIds = new Set(danishPack.nodes.map((n) => n.id));
+    const grammarIds = new Set(danishPack.grammarNotes.map((g) => g.id));
+    const contrastIds = new Set(danishPack.contrasts.map((c) => c.id));
+    const contentIds = new Set(danishPack.seedContents.map((c) => c.id));
+    const publicDir = resolve(import.meta.dir, '../../../apps/web/public');
+
+    expect(DANISH_COURSE_MODULES.length).toBeGreaterThanOrEqual(3);
+    const seenUnitIds = new Set<string>();
+
+    for (const mod of DANISH_COURSE_MODULES) {
+      expect(mod.units.length).toBeGreaterThan(0);
+      for (const unit of mod.units) {
+        expect(seenUnitIds.has(unit.id)).toBe(false);
+        seenUnitIds.add(unit.id);
+        expect(unit.moduleId).toBe(mod.id);
+        expect(unit.theoryCards.length).toBeGreaterThan(0);
+        expect(unit.practiceItems.length).toBeGreaterThan(0);
+
+        for (const nodeId of unit.keyNodeIds) {
+          expect(nodeIds.has(nodeId)).toBe(true);
+        }
+        for (const noteId of unit.grammarNoteIds ?? []) {
+          expect(grammarIds.has(noteId)).toBe(true);
+        }
+        for (const contrastId of unit.contrastIds ?? []) {
+          expect(contrastIds.has(contrastId)).toBe(true);
+        }
+        if (unit.dialogueContentId) {
+          expect(contentIds.has(unit.dialogueContentId)).toBe(true);
+        }
+
+        for (const card of unit.theoryCards) {
+          for (const ex of card.examples) {
+            if (ex.audioUrl) {
+              const diskPath = resolve(publicDir, ex.audioUrl.replace(/^\//, ''));
+              expect(existsSync(diskPath)).toBe(true);
+            }
+          }
+        }
+
+        for (const item of unit.practiceItems) {
+          if (item.audioUrl) {
+            const diskPath = resolve(publicDir, item.audioUrl.replace(/^\//, ''));
+            expect(existsSync(diskPath)).toBe(true);
+          }
+          if (item.kind === 'listen_choose' || item.kind === 'fill_choice') {
+            expect(item.correctIndex).toBeGreaterThanOrEqual(0);
+            expect(item.correctIndex).toBeLessThan(item.options.length);
+          } else if (item.kind === 'build_sentence') {
+            expect(item.tokens.length).toBeGreaterThanOrEqual(2);
+          }
+        }
+      }
+    }
+
+    // Verify all seed dialogue and node audio files exist on disk too
+    for (const node of danishPack.nodes) {
+      if (node.audioUrl) {
+        expect(existsSync(resolve(publicDir, node.audioUrl.replace(/^\//, '')))).toBe(true);
+      }
+    }
+    for (const content of danishPack.seedContents) {
+      for (const s of content.sentences) {
+        if (s.audioUrl) {
+          expect(existsSync(resolve(publicDir, s.audioUrl.replace(/^\//, '')))).toBe(true);
+        }
+        if (s.slowAudioUrl) {
+          expect(existsSync(resolve(publicDir, s.slowAudioUrl.replace(/^\//, '')))).toBe(true);
+        }
+      }
+    }
   });
 });

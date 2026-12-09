@@ -189,6 +189,15 @@ export const LearningEventSchema = z.discriminatedUnion('kind', [
       sourceLabel: z.string().min(1),
     }),
   }),
+  BaseEventSchema.extend({
+    kind: z.literal('course_unit_completed'),
+    payload: z.object({
+      unitId: z.string().min(1).max(120),
+      durationMs: z.number().nonnegative(),
+      outcome: z.enum(['completed', 'skipped']),
+      practiceScore: z.number().min(0).max(1).optional(),
+    }),
+  }),
 ]);
 
 export const SyncPushRequestSchema = z.object({

@@ -1,10 +1,12 @@
 import { Link } from '@tanstack/react-router';
 import {
   AlertTriangle,
+  ArrowRight,
   BookOpen,
   CheckCircle2,
   Cloud,
   CloudOff,
+  Compass,
   Flame,
   Play,
   Plus,
@@ -88,6 +90,7 @@ export function TodayPage() {
   const {
     pack,
     projection,
+    courseProgress,
     sessionPlan,
     preferences,
     remainingNewToday,
@@ -244,6 +247,53 @@ export function TodayPage() {
           {formatSyncBadge(syncStatus, pendingSyncCount)}
         </button>
       </header>
+
+      {/* Guided Course Next Step Banner */}
+      {courseProgress.nextRecommended && (
+        <section
+          aria-labelledby="today-course-next"
+          className="flex flex-col gap-3 rounded-[28px] border-2 border-[var(--ink)] bg-[var(--warm)] p-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--ink)] px-3 py-1 text-xs font-bold text-white">
+              <Compass className="h-3.5 w-3.5" />
+              Siguiente paso del curso · {courseProgress.nextRecommended.module.code} ·{' '}
+              {courseProgress.nextRecommended.unit.code}
+            </span>
+            <span className="text-xs font-bold text-[var(--ink)]/75 tabular-nums">
+              {courseProgress.completed}/{courseProgress.total} unidades · ~
+              {courseProgress.nextRecommended.unit.estimatedMinutes} min
+            </span>
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <h2 id="today-course-next" className="font-display text-2xl font-extrabold tracking-tight">
+              {courseProgress.nextRecommended.unit.titleEs}
+            </h2>
+            <p className="text-sm text-[var(--ink)]/85">
+              {courseProgress.nextRecommended.unit.objectiveEs}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
+            <Link
+              to="/course/$unitId"
+              params={{ unitId: courseProgress.nextRecommended.unit.id }}
+              className="inline-flex h-12 items-center gap-2 rounded-full bg-[var(--ink)] px-5 text-sm font-bold text-white transition hover:opacity-90"
+            >
+              <Play className="h-4 w-4 fill-current" />
+              Empezar unidad {courseProgress.nextRecommended.unit.code}
+            </Link>
+            <Link
+              to="/course"
+              className="inline-flex h-12 items-center gap-1.5 rounded-full border border-[var(--ink)]/30 bg-[var(--surface)] px-4 text-xs font-bold text-[var(--ink)] transition hover:border-[var(--ink)]"
+            >
+              Ver toda la ruta
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+        </section>
+      )}
 
       {/* Main Grid: Session Card + Street Houses */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2 lg:items-start">
