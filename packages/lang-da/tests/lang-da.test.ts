@@ -341,6 +341,10 @@ describe('lang-da · guided course curriculum & audio integrity', () => {
             expect(item.correctIndex).toBeLessThan(item.options.length);
           } else if (item.kind === 'build_sentence') {
             expect(item.tokens.length).toBeGreaterThanOrEqual(2);
+            for (const token of item.tokens) {
+              const url = danishPack.courseTokenAudioUrl!(token);
+              expect(existsSync(resolve(publicDir, url.slice(1)))).toBe(true);
+            }
           }
         }
       }

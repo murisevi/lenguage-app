@@ -1,8 +1,23 @@
 import type { CourseModule } from '@lenguage/core';
-import { danishA0AudioUrl } from '../seed/audio.ts';
+import { DANISH_A0_NODES } from '../seed/a0-pack.ts';
+import { danishA0AudioUrl, danishNodeAudio } from '../seed/audio.ts';
 
 const clip = (id: string) => danishA0AudioUrl(id);
 const courseClip = (slug: string) => danishA0AudioUrl(`course-${slug}`);
+
+const nodeAudioByWord = new Map(DANISH_A0_NODES.map((node) => {
+  const { text, url } = danishNodeAudio(node);
+  return [text.toLowerCase(), url] as const;
+}));
+
+function spokenToken(token: string): string {
+  return token.trim().replace(/\p{P}+$/u, '');
+}
+
+export function danishCourseTokenAudioUrl(token: string): string {
+  const word = spokenToken(token).toLowerCase();
+  return nodeAudioByWord.get(word) ?? courseClip(`word-${word}`);
+}
 
 /**
  * Guided Danish curriculum («Libro de texto vivo»):
@@ -1248,6 +1263,12 @@ export function collectDanishCourseAudioClips(): { url: string; text: string }[]
         }
       }
       for (const item of unit.practiceItems) {
+        if (item.kind === 'build_sentence') {
+          for (const token of item.tokens) {
+            const url = danishCourseTokenAudioUrl(token);
+            if (url.startsWith(prefix)) seen.set(url, spokenToken(token));
+          }
+        }
         if (item.audioUrl?.startsWith(prefix) && !seen.has(item.audioUrl)) {
           seen.set(item.audioUrl, item.audioText.replace(/\s*·\s*/g, ', '));
         }

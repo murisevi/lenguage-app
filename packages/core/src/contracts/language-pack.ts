@@ -119,6 +119,7 @@ export interface LanguagePack {
   readonly seedContents: ContentItem[];
   /** Guided course curriculum organized in modules and progressive units. */
   readonly course?: CourseModule[];
+  courseTokenAudioUrl?(token: string): string;
   /** Short notes for proper names used in the course content (e.g. «København» → «Copenhague»). */
   readonly properNames?: Readonly<Record<string, string>>;
   readonly milestones: ProficiencyMilestone[];

@@ -857,7 +857,12 @@ function UnitRunner({ unitId }: { unitId: string }) {
                           type="button"
                           disabled={used || Boolean(practiceChecked)}
                           lang={pack.id}
-                          onClick={() => setBuiltOrder((prev) => [...prev, origIdx])}
+                          onClick={() => {
+                            const token = activePractice.tokens[origIdx]!;
+                            const url = pack.courseTokenAudioUrl?.(token);
+                            setBuiltOrder((prev) => [...prev, origIdx]);
+                            audio.play([url ? { url } : { text: token, langTag: pack.bcp47SpeechTag }]);
+                          }}
                           className={`inline-flex h-11 items-center rounded-xl border-2 px-4 text-base font-bold transition ${
                             used
                               ? 'border-[var(--border)] bg-[var(--bg)] text-transparent select-none'
