@@ -78,7 +78,7 @@ export function ChoiceChips<T extends string>({
                   {option.code}
                 </span>
               )}
-              <span className="truncate">{option.label}</span>
+              <span className={`truncate ${segmented ? '' : 'max-w-56'}`}>{option.label}</span>
               {option.count !== undefined && (
                 <span className="flex-none text-xs font-bold tabular-nums opacity-70">
                   {option.count}
