@@ -1107,6 +1107,9 @@ export const DANISH_A0_NODES: KnowledgeNode[] = [
     canonicalKey: 'COR.by',
     display: 'en by',
     surfaceForms: ['by', 'byen'],
+    formNotesEs: {
+      byen: '«En by» significa «una ciudad». Para decir «la ciudad», se añade -en al final de by. Así se forma byen.',
+    },
     ipa: '[ˈbyˀ]',
     glossEs: 'ciudad',
     glossEn: 'city',

@@ -1109,6 +1109,9 @@ function SessionRunner() {
           }
 
           const ctx = findContextForNode(node);
+          const formNote = ctx.cloze.matched
+            ? node.formNotesEs?.[ctx.targetSurface.toLocaleLowerCase(pack.id)]
+            : undefined;
           const isCloze = card.skill === 'production_cloze';
           const submissionGuardKey = `${currentBlock.id}:${cardIdx}:${card.key}`;
 
@@ -1204,6 +1207,7 @@ function SessionRunner() {
                         {ctx.sentence}
                       </p>
                       <p className="mt-1 text-sm text-[var(--muted)]">{ctx.translationEs}</p>
+                      {formNote && <p className="mt-2 text-sm">{formNote}</p>}
                     </>
                   ) : (
                     <div className="flex flex-col gap-1">
@@ -1269,6 +1273,7 @@ function SessionRunner() {
                       <p className="mt-1 text-sm">
                         <strong lang={pack.id}>{ctx.cloze.expectedAnswer}</strong> · {node.glossEs}
                       </p>
+                      {formNote && <p className="mt-2 text-sm">{formNote}</p>}
                       {clozeCheck.feedbackEs && (
                         <p className="mt-1 text-xs text-[var(--muted)]">{clozeCheck.feedbackEs}</p>
                       )}

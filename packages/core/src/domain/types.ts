@@ -27,6 +27,8 @@ export interface KnowledgeNode {
   audioUrl?: string;
   /** Inflected/surface variants matched deterministically by the tokenizer */
   surfaceForms?: string[];
+  /** Short explanations keyed by the lowercase form the learner encounters. */
+  formNotesEs?: Record<string, string>;
   ipa?: string;
   glossEs: string;
   glossEn?: string;
