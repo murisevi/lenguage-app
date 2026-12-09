@@ -2,18 +2,30 @@ import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { Volume2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useAudioPlayback } from '../audio/speechEngine.ts';
+import { GroupedSelect, type GroupedSelectGroup } from '../components/GroupedSelect.tsx';
 import { PlaybackSpeedControl } from '../components/PlaybackSpeedControl.tsx';
 import { useLearner } from '../state/LearnerProvider.tsx';
 import { courseVocabulary, matchesVocabulary } from '../state/vocabulary.ts';
 
 export function VocabularyPage() {
-  const { pack } = useLearner();
+  const { pack, projection } = useLearner();
   const groups = useMemo(() => courseVocabulary(pack), [pack]);
   const { unit } = useSearch({ from: '/course/vocabulary' });
   const navigate = useNavigate({ from: '/course/vocabulary' });
   const [query, setQuery] = useState('');
   const audio = useAudioPlayback();
-  const results = groups.filter(group => !unit || group.unit.id === unit)
+  const selectedUnit = groups.some(group => group.unit.id === unit) ? unit : undefined;
+  const unitChoices = useMemo(() => {
+    const modules = new Map<string, GroupedSelectGroup>();
+    for (const { module, unit, words } of groups) {
+      const group = modules.get(module.id) ?? { label: `${module.code} · ${module.titleEs}`, options: [] };
+      group.options.push({ value: unit.id, code: unit.code, label: unit.titleEs, count: words.length, done: projection.completedUnitIds.has(unit.id) });
+      modules.set(module.id, group);
+    }
+    const total = new Set(groups.flatMap(group => group.words.map(word => word.id))).size;
+    return [{ options: [{ value: '', code: 'Todo', label: 'Todas las unidades', count: total }] }, ...modules.values()];
+  }, [groups, projection.completedUnitIds]);
+  const results = groups.filter(group => !selectedUnit || group.unit.id === selectedUnit)
     .map(group => ({ ...group, words: group.words.filter(word => matchesVocabulary(word, query)) }))
     .filter(group => group.words.length > 0);
 
@@ -23,18 +35,13 @@ export function VocabularyPage() {
         <Link to="/course" className="text-sm font-bold underline">Volver al curso</Link>
         <h1 className="font-display mt-2 text-4xl font-extrabold">Vocabulario</h1>
       </header>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid items-start gap-3 sm:grid-cols-2">
         <label className="grid gap-1 text-sm font-bold">Buscar en danés o español
           <input type="search" value={query} onChange={event => setQuery(event.target.value)}
             placeholder="Ej. byen o ciudad" className="h-12 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3" />
         </label>
-        <label className="grid gap-1 text-sm font-bold">Unidad
-          <select value={unit ?? ''} onChange={event => void navigate({ search: { unit: event.target.value || undefined } })}
-            className="h-12 min-w-0 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3">
-            <option value="">Todas las unidades</option>
-            {groups.map(({ unit }) => <option key={unit.id} value={unit.id}>{unit.code} · {unit.titleEs}</option>)}
-          </select>
-        </label>
+        <GroupedSelect label="Unidad" value={selectedUnit ?? ''} groups={unitChoices}
+          onChange={value => void navigate({ search: { unit: value || undefined } })} />
       </div>
       <PlaybackSpeedControl />
       {audio.error && <p role="status">{audio.error}</p>}
