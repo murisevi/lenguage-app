@@ -15,11 +15,21 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ChoiceChips } from '../components/ChoiceChips.tsx';
 import { StrandHouses } from '../components/StrandHouses.tsx';
 import { useLearner } from '../state/LearnerProvider.tsx';
 import type { SyncState } from '../sync/syncEngine.ts';
 
 const SESSION_PROGRESS_KEY = 'klang:session-progress:v1';
+
+type ExternalModality = 'listening' | 'reading' | 'speaking' | 'class';
+
+const EXTERNAL_ACTIVITIES: { value: ExternalModality; label: string; descriptionEs: string }[] = [
+  { value: 'listening', label: 'Escuchar', descriptionEs: 'Pódcast, radio, DRTV · cuenta como Comprender' },
+  { value: 'reading', label: 'Leer', descriptionEs: 'DR Ligetil, carteles, la calle · cuenta como Comprender' },
+  { value: 'speaking', label: 'Hablar', descriptionEs: 'Con nativos o amigos · cuenta como Producir' },
+  { value: 'class', label: 'Clase', descriptionEs: 'Clase o estudio formal · cuenta como Estudiar' },
+];
 
 interface SavedSessionProgress {
   dayKey: string;
@@ -103,9 +113,7 @@ export function TodayPage() {
 
   const [extModalOpen, setExtModalOpen] = useState(false);
   const [extMinutesDraft, setExtMinutesDraft] = useState('15');
-  const [extModality, setExtModality] = useState<'listening' | 'reading' | 'speaking' | 'class'>(
-    'listening'
-  );
+  const [extModality, setExtModality] = useState<ExternalModality>('listening');
   const [extSource, setExtSource] = useState('');
   const [extError, setExtError] = useState<string | null>(null);
   const [extSaving, setExtSaving] = useState(false);
@@ -551,21 +559,17 @@ export function TodayPage() {
                 </p>
               )}
 
-              <label className="flex flex-col gap-1 text-xs font-bold">
-                Tipo de actividad
-                <select
+              <div className="flex flex-col gap-1.5">
+                <ChoiceChips
+                  legend="Tipo de actividad"
                   value={extModality}
-                  onChange={(e) =>
-                    setExtModality(e.target.value as 'listening' | 'reading' | 'speaking' | 'class')
-                  }
-                  className="h-11 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-sm font-semibold"
-                >
-                  <option value="listening">Escucha (pódcast, radio, DRTV) → Comprender</option>
-                  <option value="reading">Lectura (DR Ligetil, calle) → Comprender</option>
-                  <option value="speaking">Hablar con nativos / amigos → Producir</option>
-                  <option value="class">Clase / estudio formal → Estudiar</option>
-                </select>
-              </label>
+                  options={EXTERNAL_ACTIVITIES}
+                  onChange={setExtModality}
+                />
+                <p className="text-xs text-[var(--muted)]">
+                  {EXTERNAL_ACTIVITIES.find((activity) => activity.value === extModality)?.descriptionEs}
+                </p>
+              </div>
 
               <label className="flex flex-col gap-1 text-xs font-bold">
                 Fuente (opcional)

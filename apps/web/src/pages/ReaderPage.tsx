@@ -29,6 +29,7 @@ import { contentSentenceClip, stopPlayback } from '../audio/playback.ts';
 import { useAudioPlayback, useVoiceRecorder } from '../audio/speechEngine.ts';
 import { NON_LEXICAL_PREFIX, NodeInspectorSheet } from '../components/NodeInspectorSheet.tsx';
 import { PlaybackSpeedControl } from '../components/PlaybackSpeedControl.tsx';
+import { ChoiceChips } from '../components/ChoiceChips.tsx';
 import { TimingEditor } from '../components/TimingEditor.tsx';
 import type { TutorContext } from '../components/TutorPanel.tsx';
 import { WritingPractice } from '../components/WritingPractice.tsx';
@@ -485,21 +486,20 @@ function ReaderContent({ contentId }: { contentId: string }) {
         <PlaybackSpeedControl />
 
         {hasAlternativeRecording && (
-          <label className="flex min-h-11 flex-wrap items-center gap-2 text-xs font-semibold">
-            Versión de audio
-            <select
-              className="min-h-10 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-2"
-              value={preferSlowRecording ? 'careful' : 'normal'}
-              disabled={micBusy}
-              onChange={(event) => {
-                audio.stop();
-                setPreferSlowRecording(event.target.value === 'careful');
-              }}
-            >
-              <option value="normal">Ritmo normal</option>
-              <option value="careful">Ritmo cuidado</option>
-            </select>
-          </label>
+          <ChoiceChips
+            legend="Versión de audio"
+            variant="segmented"
+            value={preferSlowRecording ? 'careful' : 'normal'}
+            disabled={micBusy}
+            options={[
+              { value: 'normal', label: 'Ritmo normal' },
+              { value: 'careful', label: 'Ritmo cuidado' },
+            ]}
+            onChange={(choice) => {
+              audio.stop();
+              setPreferSlowRecording(choice === 'careful');
+            }}
+          />
         )}
 
         {shadowingMode && (
