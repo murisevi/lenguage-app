@@ -11,7 +11,9 @@ import { EarPage } from './pages/EarPage.tsx';
 import { LibraryPage } from './pages/LibraryPage.tsx';
 import { ProgressPage } from './pages/ProgressPage.tsx';
 import { ReaderPage } from './pages/ReaderPage.tsx';
-import { SessionPage } from './pages/SessionPage.tsx';
+import { PendingReviewPage, SessionPage } from './pages/SessionPage.tsx';
+import { ReviewPage } from './pages/ReviewPage.tsx';
+import { VocabularyPage } from './pages/VocabularyPage.tsx';
 import { TodayPage } from './pages/TodayPage.tsx';
 import { UnitPage } from './pages/UnitPage.tsx';
 
@@ -60,6 +62,26 @@ const unitRoute = createRoute({
   component: UnitPage,
 });
 
+const vocabularyRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/course/vocabulary',
+  validateSearch: (search: Record<string, unknown>): { unit?: string } =>
+    typeof search.unit === 'string' ? { unit: search.unit } : {},
+  component: VocabularyPage,
+});
+
+const reviewRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/review',
+  component: ReviewPage,
+});
+
+const pendingRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/review/pending',
+  component: PendingReviewPage,
+});
+
 const libraryRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/library',
@@ -97,6 +119,9 @@ const routeTree = rootRoute.addChildren([
   todayRoute,
   courseRoute,
   unitRoute,
+  vocabularyRoute,
+  reviewRoute,
+  pendingRoute,
   libraryRoute,
   readerRoute,
   earRoute,

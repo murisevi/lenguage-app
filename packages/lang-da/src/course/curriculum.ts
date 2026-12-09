@@ -5,6 +5,11 @@ import { danishA0AudioUrl, danishNodeAudio } from '../seed/audio.ts';
 const clip = (id: string) => danishA0AudioUrl(id);
 const courseClip = (slug: string) => danishA0AudioUrl(`course-${slug}`);
 
+function term(target: string, translationEs: string, audioUrl?: string) {
+  const slug = target.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/-$/, '');
+  return { target, translationEs, audioUrl: audioUrl ?? courseClip(`term-${slug}`) };
+}
+
 const nodeAudioByWord = new Map(DANISH_A0_NODES.map((node) => {
   const { text, url } = danishNodeAudio(node);
   return [text.toLowerCase(), url] as const;
@@ -471,6 +476,13 @@ export const DANISH_COURSE_MODULES: CourseModule[] = [
         moduleId: 'da-mod-1',
         order: 1,
         code: '1.1',
+        vocabularyExtras: [
+          term('kommer fra', 'vengo de / viene de'),
+          term('bor i', 'vivo en / vive en'),
+          term('lidt dansk', 'un poco de danés'),
+          term('København', 'Copenhague'),
+          term('Spanien', 'España', danishCourseTokenAudioUrl('Spanien')),
+        ],
         titleEs: 'Presentarte y el presente en «-r»',
         subtitleEs: 'Pronombres básicos y la mejor noticia de la gramática danesa',
         objectiveEs: 'Decir cómo te llamas, de dónde vienes, dónde vives y qué estás aprendiendo.',
@@ -615,6 +627,10 @@ export const DANISH_COURSE_MODULES: CourseModule[] = [
         moduleId: 'da-mod-1',
         order: 2,
         code: '1.2',
+        vocabularyExtras: [
+          term('kun lidt', 'solo un poco'),
+          term('Nørrebro', 'barrio de Copenhague'),
+        ],
         titleEs: 'Preguntar y negar con «ikke»',
         subtitleEs: 'Invertir verbo y sujeto en preguntas y colocar bien el «no»',
         objectiveEs: 'Hacer preguntas básicas (sí/no y con hvad/hvor/hvem) y decir qué no entiendes o no haces.',
@@ -755,6 +771,11 @@ export const DANISH_COURSE_MODULES: CourseModule[] = [
         moduleId: 'da-mod-1',
         order: 3,
         code: '1.3',
+        vocabularyExtras: [
+          term('med mælk', 'con leche'),
+          term('et stykke brød', 'un trozo de pan'),
+          term('Hvad koster det?', '¿Cuánto cuesta?'),
+        ],
         titleEs: 'Pedir en un café y los géneros «en / et»',
         subtitleEs: 'Fórmula educada con modales y cómo distinguir en/et desde el primer día',
         objectiveEs: 'Pedir comida o bebida con educación, usar modales (vil / kan) y preguntar precios.',
@@ -904,6 +925,11 @@ export const DANISH_COURSE_MODULES: CourseModule[] = [
         moduleId: 'da-mod-1',
         order: 4,
         code: '1.4',
+        vocabularyExtras: [
+          term('to rundstykker', 'dos panecillos'),
+          term('Ellers tak.', 'Nada más, gracias.'),
+          term('Kan jeg betale med kort?', '¿Puedo pagar con tarjeta?', courseClip('u13-kan-jeg-betale-med-kort')),
+        ],
         titleEs: 'En la panadería: «el / la» va pegado al final',
         subtitleEs: 'Artículo definido (-en / -et), compuestos y precios reales',
         objectiveEs: 'Entender y formar sustantivos definidos (-en/-et), leer compuestos daneses y desenvolverte en una tienda.',
@@ -1068,6 +1094,12 @@ export const DANISH_COURSE_MODULES: CourseModule[] = [
         moduleId: 'da-mod-2',
         order: 1,
         code: '2.1',
+        vocabularyExtras: [
+          term('Jeg skal til', 'tengo que ir a'),
+          term('kommer om', 'llega dentro de'),
+          term('i byen', 'en la ciudad'),
+          term('Nørreport', 'estación de Copenhague', danishCourseTokenAudioUrl('Nørreport')),
+        ],
         titleEs: 'En metro por la ciudad («skal» y «om»)',
         subtitleEs: 'Ir a un sitio con «skal til…» y hablar de minutos',
         objectiveEs: 'Decir adónde vas en metro o tren, cuándo llega y usar definidos en contexto.',
@@ -1154,6 +1186,14 @@ export const DANISH_COURSE_MODULES: CourseModule[] = [
         moduleId: 'da-mod-2',
         order: 2,
         code: '2.2',
+        vocabularyExtras: [
+          term('cykler jeg', 'voy en bici (verbo antes del sujeto)'),
+          term('drikker jeg', 'bebo (verbo antes del sujeto)'),
+          term('bor jeg', 'vivo (verbo antes del sujeto)'),
+          term('er vejret', 'está el tiempo (verbo antes del sujeto)'),
+          term('i regnvejr', 'bajo la lluvia'),
+          term('i byen', 'en la ciudad'),
+        ],
         titleEs: 'La regla V2: en bici bajo la lluvia',
         subtitleEs: 'El verbo conjugado SIEMPRE en 2.ª posición',
         objectiveEs: 'Aplicar la inversión V2 al empezar una frase por tiempo o lugar («I dag cykler jeg»).',
@@ -1255,6 +1295,9 @@ export function collectDanishCourseAudioClips(): { url: string; text: string }[]
 
   for (const mod of DANISH_COURSE_MODULES) {
     for (const unit of mod.units) {
+      for (const term of unit.vocabularyExtras ?? []) {
+        if (term.audioUrl?.startsWith(prefix)) seen.set(term.audioUrl, term.target);
+      }
       for (const card of unit.theoryCards) {
         for (const ex of card.examples) {
           if (ex.audioUrl?.startsWith(prefix) && !seen.has(ex.audioUrl)) {

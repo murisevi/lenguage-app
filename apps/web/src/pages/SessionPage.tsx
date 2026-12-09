@@ -182,15 +182,21 @@ interface SessionStats {
 
 export function SessionPage() {
   const { historyLoaded } = useLearner();
+  const { mode } = useSearch({ from: '/session' });
   // The plan is fixed when the session starts, so it must be built from the loaded history.
   if (!historyLoaded) {
     return <p role="status" className="py-10 text-center text-sm text-[var(--muted)]">Cargando tu historial…</p>;
   }
-  return <SessionRunner />;
+  return <SessionRunner key={mode} mode={mode} />;
 }
 
-function SessionRunner() {
-  const { mode } = useSearch({ from: '/session' });
+export function PendingReviewPage() {
+  const { historyLoaded } = useLearner();
+  if (!historyLoaded) return <p role="status">Cargando tus tarjetas…</p>;
+  return <SessionRunner mode="rescue_2min" pendingOnly />;
+}
+
+function SessionRunner({ mode, pendingOnly = false }: { mode: SavedSessionProgress['mode']; pendingOnly?: boolean }) {
   const navigate = useNavigate();
   const {
     pack,
@@ -211,11 +217,15 @@ function SessionRunner() {
   } = useLearner();
 
   // Freeze initial session plan so completing cards doesn't shift indices mid-session
-  const [plan] = useState(() => (mode === 'rescue_2min' ? rescuePlan : sessionPlan));
+  const [plan] = useState(() => pendingOnly
+    ? { ...rescuePlan, blocks: rescuePlan.blocks.filter(block => block.kind === 'review') }
+    : mode === 'rescue_2min' ? rescuePlan : sessionPlan);
+  const returnTo = pendingOnly ? '/review' : '/';
+  const returnLabel = pendingOnly ? 'Volver a Repaso' : 'Volver a Hoy';
 
   // Restore saved same-day progress for this mode if available (QA-28)
   const [initialResume] = useState(() => {
-    const saved = readSavedSessionProgress();
+    const saved = pendingOnly ? null : readSavedSessionProgress();
     if (!saved || saved.dayKey !== projection.todayKey || saved.mode !== mode) {
       return { blockIdx: 0, itemIndex: 0 };
     }
@@ -327,6 +337,7 @@ function SessionRunner() {
 
   // Persist active session progress to localStorage (QA-28)
   useEffect(() => {
+    if (pendingOnly) return;
     if (done || !currentBlock) {
       clearSavedSessionProgress();
       return;
@@ -345,13 +356,13 @@ function SessionRunner() {
       itemIndex,
       updatedAt: new Date().toISOString(),
     });
-  }, [blockIdx, cardIdx, currentBlock, done, mode, percStep, projection.todayKey]);
+  }, [blockIdx, cardIdx, currentBlock, done, mode, pendingOnly, percStep, projection.todayKey]);
 
   // Record session completion exactly once when done (QA-20)
   useEffect(() => {
-    if (!done || completionRecordedRef.current) return;
+    if (!done || completionRecordedRef.current || (pendingOnly && !plan.blocks.length)) return;
     completionRecordedRef.current = true;
-    clearSavedSessionProgress();
+    if (!pendingOnly) clearSavedSessionProgress();
     const durationMs = Math.max(1000, Date.now() - sessionStartRef.current);
     void recordSessionCompleted({
       mode,
@@ -360,7 +371,7 @@ function SessionRunner() {
       blocksDone: statsRef.current.blocksDone,
       blocksPlanned: plan.blocks.length,
     });
-  }, [done, mode, plan.blocks.length, plan.totalMinutes, recordSessionCompleted]);
+  }, [done, mode, pendingOnly, plan.blocks.length, plan.totalMinutes, recordSessionCompleted]);
 
   // Escape closes exit confirmation modal
   useEffect(() => {
@@ -477,6 +488,13 @@ function SessionRunner() {
   // Render Completion Summary (QA-32)
   // ============================================================================
   if (done || !currentBlock) {
+    if (pendingOnly && !plan.blocks.length) {
+      return <section className="grid gap-4 py-6">
+        <h1 className="font-display text-3xl font-bold">Estás al día</h1>
+        <p>Ya has repasado las tarjetas pendientes.</p>
+        <Link to="/review" className="font-bold underline">Volver a Repaso</Link>
+      </section>;
+    }
     const elapsedMin = Math.max(1, Math.round((Date.now() - sessionStartRef.current) / 60_000));
     const syncInfo = syncSummaryMeta(syncStatus, pendingSyncCount, lastSyncError);
     const enrolledNodes = Array.from(new Set(stats.enrolledNodeIds))
@@ -496,8 +514,8 @@ function SessionRunner() {
       <div className="flex flex-col gap-5 py-4">
         <div className="flex items-center gap-3">
           <Link
-            to="/"
-            aria-label="Volver a Hoy"
+            to={returnTo}
+            aria-label={returnLabel}
             className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)]"
           >
             <X className="h-5 w-5" />
@@ -513,7 +531,7 @@ function SessionRunner() {
           </div>
         </div>
 
-        <h1 className="font-display text-4xl font-extrabold tracking-tight">Hecho por hoy</h1>
+        <h1 className="font-display text-4xl font-extrabold tracking-tight">{pendingOnly ? 'Ronda completada' : 'Hecho por hoy'}</h1>
 
         <section className="flex flex-col gap-4 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
           <div className="flex flex-wrap items-start justify-between gap-2">
@@ -627,10 +645,10 @@ function SessionRunner() {
         </section>
 
         <Link
-          to="/"
+          to={returnTo}
           className="flex h-14 items-center justify-center rounded-full bg-[var(--ink)] text-base font-bold text-white"
         >
-          Volver a Hoy
+          {returnLabel}
         </Link>
       </div>
     );
@@ -679,6 +697,11 @@ function SessionRunner() {
     stats.perceptionDone > 0;
 
   const handleExitClick = () => {
+    if (pendingOnly) {
+      stopPlayback();
+      void navigate({ to: '/review' });
+      return;
+    }
     if (!hasProgress) {
       stopPlayback();
       clearSavedSessionProgress();
@@ -875,6 +898,7 @@ function SessionRunner() {
                 <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">
                   Oído · par mínimo ({percStep + 1}/{perceptionItems.length})
                 </p>
+                <Link to="/ear" className="self-start text-xs font-bold underline">Abrir el laboratorio de Oído</Link>
                 <h1 className="font-display mt-1 text-3xl font-extrabold tracking-tight">
                   ¿Qué palabra oyes?
                 </h1>

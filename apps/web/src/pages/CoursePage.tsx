@@ -117,7 +117,7 @@ export function CoursePage() {
       )}
 
       {/* Tab Switcher: Path vs Quick Reference */}
-      <div className="grid max-w-md grid-cols-2 gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] p-1">
+      <div className="grid max-w-lg grid-cols-3 gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] p-1">
         <button
           type="button"
           onClick={() => setTab('path')}
@@ -138,6 +138,7 @@ export function CoursePage() {
         >
           Guía rápida
         </button>
+        <Link to="/course/vocabulary" className="flex items-center justify-center rounded-full text-sm font-bold hover:bg-[var(--warm)]">Vocabulario</Link>
       </div>
 
       {tab === 'path' ? (
@@ -180,7 +181,7 @@ export function CoursePage() {
                     const isNext = next?.unit.id === unit.id;
 
                     return (
-                      <li key={unit.id}>
+                      <li key={unit.id} className="flex flex-col gap-1">
                         <Link
                           to="/course/$unitId"
                           params={{ unitId: unit.id }}
@@ -231,6 +232,9 @@ export function CoursePage() {
                             <ArrowRight className="h-4 w-4 flex-none text-[var(--ink)]" />
                           </div>
                         </Link>
+                        <Link to="/course/vocabulary" search={{ unit: unit.id }}
+                          aria-label={`Ver vocabulario de la unidad ${unit.code}`}
+                          className="self-start px-2 py-2 text-sm font-bold underline">Ver vocabulario</Link>
                       </li>
                     );
                   })}

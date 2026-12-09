@@ -466,6 +466,7 @@ function UnitRunner({ unitId }: { unitId: string }) {
         <span className="text-xs font-bold text-[var(--muted)]">
           {mod.code} · Unidad {unit.code}
         </span>
+        <Link to="/course/vocabulary" search={{ unit: unit.id }} className="text-xs font-bold underline">Ver vocabulario</Link>
 
         {!alreadyDone && (
           <button

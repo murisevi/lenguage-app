@@ -395,7 +395,9 @@ export function TodayPage() {
                   key={block.id}
                   className="grid grid-cols-[92px_minmax(0,1fr)_48px] items-center gap-2 border-t border-[var(--ink)]/15 py-2 text-sm"
                 >
-                  <span className="font-bold">{block.titleEs}</span>
+                  {block.kind === 'perception'
+                    ? <Link to="/ear" className="font-bold underline">{block.titleEs}</Link>
+                    : <span className="font-bold">{block.titleEs}</span>}
                   <span className="truncate text-[var(--ink)]/80">{block.subtitleEs}</span>
                   <span className="text-right font-medium tabular-nums">
                     {block.targetMinutes} min
@@ -458,16 +460,15 @@ export function TodayPage() {
               </Link>
             )}
             <Link
-              to="/session"
-              search={{ mode: 'rescue_2min' }}
+              to={sessionPlan.dueCount > 0 ? '/review/pending' : '/review'}
               className={`flex shrink-0 flex-col items-center justify-center rounded-full px-3 text-sm font-bold text-[var(--ink)] transition ${
                 doneToday && !hasSavedSession
                   ? 'h-12 border border-[var(--border)] bg-[var(--bg)] hover:border-[var(--ink)]'
                   : 'h-14 bg-[var(--surface)] hover:opacity-90'
               }`}
             >
-              <span>Repaso rápido</span>
-              <span className="text-xs font-medium text-[var(--muted)]">2 min</span>
+              <span>{sessionPlan.dueCount > 0 ? 'Repasar pendientes' : 'Ir a Repaso'}</span>
+              {sessionPlan.dueCount > 0 && <span className="text-xs font-medium text-[var(--muted)]">{sessionPlan.dueCount} {sessionPlan.dueCount === 1 ? 'tarjeta' : 'tarjetas'}</span>}
             </Link>
           </div>
         </section>

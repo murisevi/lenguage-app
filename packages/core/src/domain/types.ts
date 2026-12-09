@@ -236,6 +236,7 @@ export interface CourseUnit {
   grammarNoteIds?: string[];
   contrastIds?: string[];
   keyNodeIds: NodeId[];
+  vocabularyExtras?: TheoryExample[];
   theoryCards: TheoryCard[];
   practiceItems: GuidedPracticeItem[];
   dialogueContentId?: ContentId;

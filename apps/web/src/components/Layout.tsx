@@ -1,7 +1,7 @@
 import { Link, useRouterState } from '@tanstack/react-router';
 import {
   AlertTriangle,
-  AudioWaveform,
+  Layers,
   BarChart3,
   BookOpen,
   Calendar,
@@ -26,8 +26,8 @@ const SYNC_LABEL: Record<SyncState, string> = {
 const NAV_ITEMS = [
   { to: '/', label: 'Hoy', icon: Calendar },
   { to: '/course', label: 'Curso', icon: GraduationCap },
+  { to: '/review', label: 'Repaso', icon: Layers },
   { to: '/library', label: 'Biblioteca', icon: BookOpen },
-  { to: '/ear', label: 'Oído', icon: AudioWaveform },
   { to: '/progress', label: 'Progreso', icon: BarChart3 },
 ] as const;
 
@@ -36,7 +36,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { pack, syncStatus, pendingSyncCount, triggerSync, projection } = useLearner();
 
   // Hide persistent nav inside distraction-free Session and Unit runners
-  const hideChrome = pathname.startsWith('/session') || pathname.startsWith('/course/');
+  const hideChrome = pathname.startsWith('/session') || pathname === '/review/pending' ||
+    (pathname.startsWith('/course/') && pathname !== '/course/vocabulary');
   if (hideChrome) {
     return (
       <div className="min-h-dvh bg-[var(--bg)] text-[var(--ink)]">
@@ -69,7 +70,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 item.to === '/'
                   ? pathname === '/'
                   : pathname.startsWith(item.to) ||
-                    (item.to === '/library' && pathname.startsWith('/reader'));
+                    (item.to === '/library' && pathname.startsWith('/reader')) || (item.to === '/review' && pathname === '/ear');
               return (
                 <Link
                   key={item.to}
@@ -129,7 +130,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             item.to === '/'
               ? pathname === '/'
               : pathname.startsWith(item.to) ||
-                (item.to === '/library' && pathname.startsWith('/reader'));
+                (item.to === '/library' && pathname.startsWith('/reader')) || (item.to === '/review' && pathname === '/ear');
           return (
             <Link
               key={item.to}
