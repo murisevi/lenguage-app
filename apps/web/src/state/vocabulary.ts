@@ -1,17 +1,18 @@
-import { getCourseUnits, type CourseUnit, type KnowledgeNode, type LanguagePack, type LearningEvent } from '@lenguage/core';
+import { getCourseUnits, type CourseModule, type CourseUnit, type KnowledgeNode, type LanguagePack, type LearningEvent } from '@lenguage/core';
 
 export type VocabularyWord = Pick<KnowledgeNode, 'id' | 'display' | 'glossEs' | 'surfaceForms' | 'formNotesEs' | 'audioUrl'> & {
   formsInUnit?: string[];
 };
 
 export interface VocabularyGroup {
+  module: CourseModule;
   unit: CourseUnit;
   words: VocabularyWord[];
 }
 
 export function courseVocabulary(pack: LanguagePack): VocabularyGroup[] {
   const nodes = new Map(pack.nodes.map(node => [node.id, node]));
-  return getCourseUnits(pack).map(({ unit }) => {
+  return getCourseUnits(pack).map(({ module, unit }) => {
     const ids = new Set(unit.keyNodeIds);
     const forms = new Map<string, Set<string>>();
     const dialogue = pack.seedContents.find(content => content.id === unit.dialogueContentId);
@@ -42,7 +43,7 @@ export function courseVocabulary(pack: LanguagePack): VocabularyGroup[] {
     for (const term of unit.vocabularyExtras ?? []) {
       words.push({ id: `term:${term.target.toLowerCase()}`, display: term.target, glossEs: term.translationEs, audioUrl: term.audioUrl });
     }
-    return { unit, words };
+    return { module, unit, words };
   });
 }
 
@@ -79,4 +80,37 @@ export function shuffledVocabulary(words: readonly VocabularyWord[]) {
     [deck[i], deck[j]] = [deck[j]!, deck[i]!];
   }
   return deck;
+}
+
+export const ROUND_SIZE = 8;
+
+export interface PracticeScope {
+  value: string;
+  code: string;
+  label: string;
+  words: VocabularyWord[];
+}
+
+export function practiceScopes(studied: ReturnType<typeof studiedVocabulary>): PracticeScope[] {
+  return [
+    { value: '', code: 'Todo', label: 'Todo lo estudiado', words: studied.all },
+    ...studied.units.map(({ unit, words }) => ({ value: unit.id, code: unit.code, label: unit.titleEs, words })),
+    ...(studied.saved.length ? [{ value: 'saved', code: '★', label: 'Guardadas', words: studied.saved }] : []),
+  ];
+}
+
+export function reviewRounds(due: number) {
+  return Math.ceil(due / ROUND_SIZE);
+}
+
+/** How the day of the next review reads next to «Próximo repaso:». */
+export function formatNextReview(dayKey: string, now: Date) {
+  const [year, month, day] = dayKey.split('-').map(Number);
+  const date = new Date(year!, month! - 1, day!);
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const days = Math.round((date.getTime() - today.getTime()) / 86_400_000);
+  if (days <= 0) return 'hoy más tarde';
+  if (days === 1) return 'mañana';
+  if (days < 7) return `el ${new Intl.DateTimeFormat('es-ES', { weekday: 'long' }).format(date)}`;
+  return `el ${new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'long' }).format(date)}`;
 }
