@@ -134,7 +134,7 @@ export function GroupedSelect({ label, value, groups, onChange }: GroupedSelectP
         {option.count !== undefined && (
           <span className="w-7 flex-none text-right text-xs font-bold tabular-nums text-[var(--muted)]">
             {option.count}
-            <span className="sr-only"> palabras</span>
+            <span className="sr-only">{option.count === 1 ? ' palabra' : ' palabras'}</span>
           </span>
         )}
       </div>

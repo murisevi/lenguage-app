@@ -599,7 +599,7 @@ describe('packages/core · Token-based cloze masking & timing constants (QA-05, 
 describe('next review forecast', () => {
   const enrolAndPass = (nodeId: string, id: number, at: string): LearningEvent[] => [
     { ...meta(at, String(id)), kind: 'card_enrolled', payload: { nodeId, skill: 'listening_meaning', source: 'seed' } },
-    { ...meta(at, String(id + 1)), kind: 'recall_review', payload: { nodeId, skill: 'listening_meaning', passed: true, latencyMs: 2000 } },
+    { ...meta(at, String(id + 1)), kind: 'recall_review', payload: { nodeId, skill: 'listening_meaning', passed: true, latencyMs: 2000, replays: 0 } },
   ];
 
   test('counts every future card on the local day of the earliest one, skipping due and known cards', () => {

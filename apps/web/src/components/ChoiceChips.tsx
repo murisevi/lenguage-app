@@ -82,7 +82,7 @@ export function ChoiceChips<T extends string>({
               {option.count !== undefined && (
                 <span className="flex-none text-xs font-bold tabular-nums opacity-70">
                   {option.count}
-                  <span className="sr-only"> palabras</span>
+                  <span className="sr-only">{option.count === 1 ? ' palabra' : ' palabras'}</span>
                 </span>
               )}
             </span>
