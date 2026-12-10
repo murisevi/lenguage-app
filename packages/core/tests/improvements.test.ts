@@ -692,3 +692,23 @@ describe('outings and field log follow-up (12.1)', () => {
     expect(plan.primary.to).toBe('/outing');
   });
 });
+
+describe('exam tasks and evidence folder (13.1)', () => {
+  test('projects exam_task_attempt newest first with rubric scores', () => {
+    const state = project([
+      {
+        ...at('2026-12-08T10:00:00.000Z'),
+        kind: 'exam_task_attempt',
+        payload: { taskId: 'da-exam-pd1-form', responseText: 'Jeg hedder Ana.', rubric: { info: 1, v2: 2, spelling: 2 } },
+      },
+      {
+        ...at('2026-12-10T10:00:00.000Z'),
+        kind: 'exam_task_attempt',
+        payload: { taskId: 'da-exam-pd1-notice', responseText: 'Lukket lørdag.', rubric: { when_closed: 2 } },
+      },
+    ]);
+    expect(state.examAttempts).toHaveLength(2);
+    expect(state.examAttempts[0]!.taskId).toBe('da-exam-pd1-notice');
+    expect(state.examAttempts[1]!.rubric).toEqual({ info: 1, v2: 2, spelling: 2 });
+  });
+});

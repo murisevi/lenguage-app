@@ -650,6 +650,27 @@ export interface FieldLogEvent extends BaseLearningEvent {
   };
 }
 
+export type ExamSkill = 'reading' | 'writing' | 'listening' | 'speaking';
+
+export interface ExamTask {
+  id: string;
+  skill: ExamSkill;
+  titleEs: string;
+  instructionsEs: string;
+  material: string;
+  rubric: { id: string; labelEs: string }[];
+  officialSampleUrl: string;
+}
+
+export interface ExamTaskAttemptEvent extends BaseLearningEvent {
+  kind: 'exam_task_attempt';
+  payload: {
+    taskId: string;
+    responseText?: string;
+    rubric: Record<string, 0 | 1 | 2>;
+  };
+}
+
 export type LearningEvent =
   | CardEnrolledEvent
   | RecallReviewEvent
@@ -674,7 +695,8 @@ export type LearningEvent =
   | ComprehensionCheckEvent
   | GistSelfReportEvent
   | SentenceSavedEvent
-  | FieldLogEvent;
+  | FieldLogEvent
+  | ExamTaskAttemptEvent;
 
 // ============================================================================
 // Learner Preferences & Projections
@@ -852,6 +874,14 @@ export interface LearnerProjection {
     heard?: string;
     missing?: string;
     outcome: FieldLogOutcome;
+    createdAt: string;
+  }[];
+  /** Exam-style skill tasks with self-rubric scores, newest first. */
+  examAttempts: {
+    eventId: EventId;
+    taskId: string;
+    responseText?: string;
+    rubric: Record<string, 0 | 1 | 2>;
     createdAt: string;
   }[];
 }

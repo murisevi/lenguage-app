@@ -287,6 +287,14 @@ export const LearningEventSchema = z.discriminatedUnion('kind', [
       outcome: z.enum(['resolved', 'partial', 'not_resolved']),
     }),
   }),
+  BaseEventSchema.extend({
+    kind: z.literal('exam_task_attempt'),
+    payload: z.object({
+      taskId: z.string().min(1).max(120),
+      responseText: z.string().max(4000).optional(),
+      rubric: z.record(z.string(), z.union([z.literal(0), z.literal(1), z.literal(2)])),
+    }),
+  }),
 ]);
 
 export const SyncPushRequestSchema = z.object({

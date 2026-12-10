@@ -8,6 +8,7 @@ import {
 import { AppShell } from './components/Layout.tsx';
 import { CoursePage } from './pages/CoursePage.tsx';
 import { EarPage } from './pages/EarPage.tsx';
+import { ExamPage } from './pages/ExamPage.tsx';
 import { LibraryPage } from './pages/LibraryPage.tsx';
 import { MissionPage } from './pages/MissionPage.tsx';
 import { OutingPage } from './pages/OutingPage.tsx';
@@ -119,6 +120,12 @@ const outingRoute = createRoute({
   component: OutingPage,
 });
 
+const examRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/exam',
+  component: ExamPage,
+});
+
 const welcomeRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/welcome',
@@ -166,6 +173,7 @@ const routeTree = rootRoute.addChildren([
   earRoute,
   missionRoute,
   outingRoute,
+  examRoute,
   writeRoute,
   welcomeRoute,
   placementRoute,

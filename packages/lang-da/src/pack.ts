@@ -7,6 +7,7 @@ import type {
   OrthographyHint,
 } from '@lenguage/core';
 import { DANISH_COURSE_MODULES, danishCourseTokenAudioUrl } from './course/curriculum.ts';
+import { DANISH_EXAM_TASKS } from './exam/tasks.ts';
 import { DANISH_GRAMMAR_NOTES } from './grammar/notes.ts';
 import { explainDanishInContext } from './grammar/tutor.ts';
 import { buildDanishImportedContent } from './import/text.ts';
@@ -114,6 +115,7 @@ export const danishPack: LanguagePack = {
   courseTokenAudioUrl: danishCourseTokenAudioUrl,
   missions: DANISH_MISSIONS,
   situations: DANISH_SITUATIONS,
+  examTasks: DANISH_EXAM_TASKS,
   firstTask: DANISH_FIRST_TASK,
   transferPromptsEs: DANISH_TRANSFER_PROMPTS_ES,
   listeningLab: {

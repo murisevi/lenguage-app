@@ -4,6 +4,7 @@ import type {
   ContentSourceType,
   ContentToken,
   CourseModule,
+  ExamTask,
   GrammarNote,
   KnowledgeNode,
   LanguageId,
@@ -149,6 +150,8 @@ export interface LanguagePack {
   readonly missions?: Mission[];
   /** Quick-reference real-life phrase sheets for «Voy a salir». */
   readonly situations?: OutingSituation[];
+  /** Official-style exam tasks by skill with self-evaluation rubrics. */
+  readonly examTasks?: ExamTask[];
   readonly listeningLab?: {
     dictation: DictationItem[];
     numberModes: NumberListeningMode[];

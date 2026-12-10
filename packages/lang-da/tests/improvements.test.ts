@@ -144,3 +144,17 @@ describe('lang-da · numbers in purchase context (9.3)', () => {
     }
   });
 });
+
+describe('lang-da · exam tasks by skill (13.1)', () => {
+  test('provides three original exam tasks with rubrics and official sample links', () => {
+    expect(danishPack.examTasks?.length).toBeGreaterThanOrEqual(3);
+    const skills = new Set(danishPack.examTasks!.map((t) => t.skill));
+    expect(skills.has('writing')).toBe(true);
+    expect(skills.has('reading')).toBe(true);
+    expect(skills.has('speaking')).toBe(true);
+    for (const task of danishPack.examTasks!) {
+      expect(task.rubric.length).toBeGreaterThanOrEqual(3);
+      expect(task.officialSampleUrl).toContain('danskogproever.dk');
+    }
+  });
+});

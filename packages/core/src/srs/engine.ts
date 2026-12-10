@@ -270,6 +270,7 @@ export function projectLearnerState(
   const gistReports: LearnerProjection['gistReports'] = new Map();
   const collections: LearnerProjection['collections'] = new Map();
   const fieldLogs: LearnerProjection['fieldLogs'] = [];
+  const examAttempts: LearnerProjection['examAttempts'] = [];
 
   const offsetMinutes = options.timeZoneOffsetMinutes ?? now.getTimezoneOffset();
   const offsetMs = offsetMinutes * MS_PER_MINUTE;
@@ -724,6 +725,18 @@ export function projectLearnerState(
         break;
       }
 
+      case 'exam_task_attempt': {
+        const { taskId, responseText, rubric } = event.payload;
+        examAttempts.push({
+          eventId: event.eventId,
+          taskId,
+          ...(responseText?.trim() ? { responseText: responseText.trim() } : {}),
+          rubric,
+          createdAt: event.createdAt,
+        });
+        break;
+      }
+
       case 'course_unit_completed': {
         const { unitId, durationMs, outcome, practiceScore, timing } = event.payload;
         completedUnitIds.add(unitId);
@@ -889,5 +902,6 @@ export function projectLearnerState(
     gistReports,
     collections,
     fieldLogs: fieldLogs.reverse(),
+    examAttempts: examAttempts.reverse(),
   };
 }

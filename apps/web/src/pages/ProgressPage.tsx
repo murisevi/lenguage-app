@@ -583,6 +583,14 @@ export function ProgressPage() {
               </h2>
               <p className="text-xs text-[var(--muted)]">{nextMilestone.descriptionEs}</p>
             </div>
+            {pack.examTasks && pack.examTasks.length > 0 && (
+              <Link
+                to="/exam"
+                className="inline-flex min-h-11 items-center rounded-full border border-[var(--ink)] bg-[var(--warm)] px-4 text-xs font-bold text-[var(--ink)]"
+              >
+                Practicar tareas y carpeta de evidencias ({projection.examAttempts.length})
+              </Link>
+            )}
             <span className="text-sm font-bold tabular-nums" title="Palabras conocidas / recuento orientativo">
               {INTEGER_FORMATTER.format(projection.knownCount)} /{' '}
               {INTEGER_FORMATTER.format(nextMilestone.targetKnownNodes)} palabras
