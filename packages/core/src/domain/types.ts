@@ -135,6 +135,10 @@ export interface MinimalPairSpeakerClip {
   isNative: boolean;
   audioUrlA?: string;
   audioUrlB?: string;
+  /** Clips held out for unseen-material measurement; never offered during normal practice. */
+  reservedForTest?: boolean;
+  /** True once a native speaker has verified the recording. */
+  reviewed?: boolean;
 }
 
 export interface MinimalPairItem {

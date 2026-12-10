@@ -1,7 +1,14 @@
 import { afterAll, afterEach, expect, test } from 'bun:test';
 import { danishPack, toDanishNumber } from '../../../packages/lang-da/src/index.ts';
 import { danishPriceItem, danishTimeItem } from '../../../packages/lang-da/src/numbers/listening.ts';
-import { buildPerceptionRound, nextRecordedTrial, recordedSpeakers, recordedTrials } from '../src/audio/minimalPairs.ts';
+import {
+  buildPerceptionRound,
+  nextRecordedTrial,
+  recordedSpeakers,
+  recordedTrials,
+  reservedTrials,
+  summarizePerceptionByPool,
+} from '../src/audio/minimalPairs.ts';
 import { contentSentenceClip, playClips, sentenceClip, stopPlayback, type PlaybackResult } from '../src/audio/playback.ts';
 
 class TestAudio extends EventTarget {
@@ -164,6 +171,48 @@ test('native perception trials rotate away from the previous voice and ignore in
   });
   expect(trials.map(({ speaker }) => speaker.id)).toEqual([native.speakerId, 'native-second']);
   expect(nextRecordedTrial(trials, trials[0])?.speaker.id).toBe('native-second');
+});
+
+test('reserved minimal-pair clips stay out of practice and are summarized separately (9.1)', () => {
+  const contrast = danishPack.contrasts[0]!;
+  const pair = contrast.pairs[0]!;
+  const native = pair.speakers[0]!;
+  const withReserved = {
+    ...contrast,
+    pairs: [{
+      ...pair,
+      speakers: [
+        { ...native, speakerId: 'practice-voice', reservedForTest: false },
+        { ...native, speakerId: 'unseen-voice', reservedForTest: true },
+      ],
+    }],
+  };
+
+  expect(recordedTrials(withReserved).map(({ speaker }) => speaker.id)).toEqual(['practice-voice']);
+  expect(reservedTrials(withReserved).map(({ speaker }) => speaker.id)).toEqual(['unseen-voice']);
+  expect(buildPerceptionRound([withReserved], 6).every(({ speaker }) => speaker.id === 'practice-voice')).toBe(true);
+
+  const summary = summarizePerceptionByPool(withReserved, [
+    {
+      eventId: 'e1', userId: 'u1', deviceId: 'd1', languageId: 'da-DK', createdAt: '2026-12-10T10:00:00Z',
+      kind: 'perception_trial',
+      payload: { contrastId: contrast.id, pairId: pair.id, speakerId: 'practice-voice', correct: true, latencyMs: 600 },
+    },
+    {
+      eventId: 'e2', userId: 'u1', deviceId: 'd1', languageId: 'da-DK', createdAt: '2026-12-10T10:01:00Z',
+      kind: 'perception_trial',
+      payload: { contrastId: contrast.id, pairId: pair.id, speakerId: 'unseen-voice', correct: false, latencyMs: 700 },
+    },
+    {
+      eventId: 'e3', userId: 'u1', deviceId: 'd1', languageId: 'da-DK', createdAt: '2026-12-10T10:02:00Z',
+      kind: 'perception_trial',
+      payload: { contrastId: contrast.id, pairId: pair.id, speakerId: 'unseen-voice', correct: true, latencyMs: 650 },
+    },
+  ]);
+  expect(summary).toEqual({
+    practiced: { correct: 1, total: 1 },
+    unseen: { correct: 1, total: 2 },
+  });
 });
 
 test('Danish time and price drills accept common notation without confusing hours or cents', () => {

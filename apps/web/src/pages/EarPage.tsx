@@ -1,7 +1,12 @@
 import { Check, Volume2, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { prioritizeContrasts, type LearningEvent, type PhonologicalContrast } from '@lenguage/core';
-import { nextRecordedTrial, recordedTrials } from '../audio/minimalPairs.ts';
+import {
+  nextRecordedTrial,
+  recordedTrials,
+  reservedTrials,
+  summarizePerceptionByPool,
+} from '../audio/minimalPairs.ts';
 import { useAudioPlayback } from '../audio/speechEngine.ts';
 import { DictationDrill } from '../components/DictationDrill.tsx';
 import { NumberListening } from '../components/NumberListening.tsx';
@@ -45,6 +50,7 @@ export function EarPage() {
   const { pack, projection, events, appendEvent } = useLearner();
   const audio = useAudioPlayback();
   const [trial, setTrial] = useState<Trial | undefined>();
+  const [trialPool, setTrialPool] = useState<'practice' | 'unseen'>('practice');
   const [fixedContrast, setFixedContrast] = useState<PhonologicalContrast | undefined>();
   const [round, setRound] = useState<PhonologicalContrast[]>([]);
   const [position, setPosition] = useState(0);
@@ -57,6 +63,8 @@ export function EarPage() {
   const measurements = useMemo(() => pack.contrasts.map((contrast) => ({
     contrast,
     ...accuracyWindows(contrast, events),
+    pools: summarizePerceptionByPool(contrast, events),
+    unseenClips: reservedTrials(contrast).length,
   })), [pack.contrasts, events]);
 
   const listen = (current: Trial, side: Side) => {
@@ -68,10 +76,12 @@ export function EarPage() {
     audio.play([{ url: current.speaker.urls[side] }]);
   };
 
-  const start = (contrast: PhonologicalContrast, previous?: Trial) => {
-    const next = nextRecordedTrial(recordedTrials(contrast), previous);
+  const start = (contrast: PhonologicalContrast, previous?: Trial, pool: 'practice' | 'unseen' = 'practice') => {
+    const source = pool === 'unseen' ? reservedTrials(contrast) : recordedTrials(contrast);
+    const next = nextRecordedTrial(source, previous);
     if (!next) return;
     const side = Math.random() < 0.5 ? 'A' : 'B';
+    setTrialPool(pool);
     setTrial(next);
     setTarget(side);
     setChosen(null);
@@ -90,10 +100,10 @@ export function EarPage() {
 
   const advance = () => {
     if (fixedContrast) {
-      start(fixedContrast, trial);
+      start(fixedContrast, trial, trialPool);
     } else if (position + 1 < round.length) {
       setPosition(position + 1);
-      start(round[position + 1]!, trial);
+      start(round[position + 1]!, trial, 'practice');
     } else {
       startAdaptiveRound(trial);
     }
@@ -127,7 +137,10 @@ export function EarPage() {
         <section className="rounded-3xl border-2 border-[var(--ink)] bg-[var(--surface)] p-5 shadow-md">
           <div className="flex items-start justify-between gap-2">
             <div>
-              <p className="text-xs font-bold text-[var(--muted)]">{trial.contrast.title}</p>
+              <p className="text-xs font-bold text-[var(--muted)]">
+                {trial.contrast.title}
+                {trialPool === 'unseen' ? ' · Material inédito (medición)' : ''}
+              </p>
               <h2 className="font-display text-2xl font-extrabold">¿Qué palabra oyes?</h2>
             </div>
             <button type="button" aria-label="Cerrar ejercicio" className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border)]" onClick={() => {
@@ -257,15 +270,53 @@ export function EarPage() {
             })}
           </ul>
           <details className="mt-2 border-t border-[var(--border)] pt-3 text-xs">
-            <summary className="cursor-pointer font-bold">Medición a 14 días</summary>
-            <p className="my-2 text-[var(--muted)]">Diez intentos por contraste. La segunda medición empieza 14 días después y usa los mismos pares y voces.</p>
-            <ul className="space-y-2">
+            <summary className="cursor-pointer font-bold">Medición: practicado frente a inédito</summary>
+            <p className="my-2 text-[var(--muted)]">
+              La práctica nunca usa clips reservados para prueba. Así se distingue si reconoces el contraste en voces
+              nuevas o solo la grabación de siempre.
+            </p>
+            <ul className="space-y-2.5">
               {measurements.map((entry) => (
-                <li key={entry.contrast.id} className="flex flex-wrap justify-between gap-x-2 gap-y-1">
-                  <span>{entry.contrast.title}</span>
-                  <span className="tabular-nums">
-                    Inicio {entry.baselineCount ? `${entry.baseline}/${entry.baselineCount}` : '—'} · Después {entry.followupCount ? `${entry.followup}/${entry.followupCount}` : '—'}
-                  </span>
+                <li key={entry.contrast.id} className="flex flex-col gap-1 border-b border-[var(--border)]/60 pb-2 last:border-b-0">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold">{entry.contrast.title}</span>
+                    {entry.unseenClips > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFixedContrast(entry.contrast);
+                          start(entry.contrast, trial, 'unseen');
+                        }}
+                        className="inline-flex min-h-11 items-center rounded-full border border-[var(--ink)] px-3 text-[11px] font-bold"
+                      >
+                        Probar material inédito
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-x-3 gap-y-0.5 tabular-nums text-[var(--muted)]">
+                    <span>
+                      Material practicado:{' '}
+                      <strong className="text-[var(--ink)]">
+                        {entry.pools.practiced.total
+                          ? `${entry.pools.practiced.correct}/${entry.pools.practiced.total}`
+                          : '0 ensayos'}
+                      </strong>
+                    </span>
+                    <span>
+                      Inédito:{' '}
+                      <strong className="text-[var(--ink)]">
+                        {entry.pools.unseen.total
+                          ? `${entry.pools.unseen.correct}/${entry.pools.unseen.total}`
+                          : entry.unseenClips > 0
+                            ? '0 ensayos'
+                            : 'sin grabaciones reservadas'}
+                      </strong>
+                    </span>
+                    <span>
+                      14 días: Inicio {entry.baselineCount ? `${entry.baseline}/${entry.baselineCount}` : '—'} · Después{' '}
+                      {entry.followupCount ? `${entry.followup}/${entry.followupCount}` : '—'}
+                    </span>
+                  </div>
                 </li>
               ))}
             </ul>

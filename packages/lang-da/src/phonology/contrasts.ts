@@ -23,6 +23,8 @@ export const DANISH_CONTRASTS: PhonologicalContrast[] = [
             isNative: true,
             audioUrlA: '/audio/da/native/malene-thyssen-hun.mp3',
             audioUrlB: '/audio/da/native/malene-thyssen-hund.mp3',
+            reservedForTest: false,
+            reviewed: true,
           },
         ],
       },

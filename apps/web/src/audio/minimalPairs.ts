@@ -1,25 +1,42 @@
-import type { MinimalPairItem, PhonologicalContrast } from '@lenguage/core';
+import type { LearningEvent, MinimalPairItem, PhonologicalContrast } from '@lenguage/core';
 
-export function recordedSpeakers(pair: MinimalPairItem) {
+export interface SpeakerFilterOptions {
+  /** Include clips marked `reservedForTest`. Defaults to `false` so practice never leaks unseen material. */
+  includeReserved?: boolean;
+  /** Return only clips marked `reservedForTest`. */
+  onlyReserved?: boolean;
+}
+
+export function recordedSpeakers(pair: MinimalPairItem, options: SpeakerFilterOptions = {}) {
+  const { includeReserved = false, onlyReserved = false } = options;
   return pair.speakers.flatMap((speaker) => {
     const { audioUrlA, audioUrlB } = speaker;
-    if (speaker.isNative && audioUrlA && audioUrlB) {
-      return [{ id: speaker.speakerId, urls: { A: audioUrlA, B: audioUrlB } }];
-    }
-    return [];
+    if (!speaker.isNative || !audioUrlA || !audioUrlB) return [];
+    const reserved = Boolean(speaker.reservedForTest);
+    if (onlyReserved && !reserved) return [];
+    if (!onlyReserved && !includeReserved && reserved) return [];
+    return [{ id: speaker.speakerId, urls: { A: audioUrlA, B: audioUrlB }, reserved }];
   });
 }
 
-export function recordedSpeaker(pair: MinimalPairItem) {
-  return recordedSpeakers(pair)[0];
+export function recordedSpeaker(pair: MinimalPairItem, options?: SpeakerFilterOptions) {
+  return recordedSpeakers(pair, options)[0];
 }
 
-export function recordedPairs(contrast: PhonologicalContrast) {
-  return contrast.pairs.filter(recordedSpeaker);
+export function recordedPairs(contrast: PhonologicalContrast, options?: SpeakerFilterOptions) {
+  return contrast.pairs.filter((pair) => Boolean(recordedSpeaker(pair, options)));
 }
 
-export function recordedTrials(contrast: PhonologicalContrast) {
-  return contrast.pairs.flatMap((pair) => recordedSpeakers(pair).map((speaker) => ({ contrast, pair, speaker })));
+/** Practice trials only: excludes clips held out for unseen-material measurement. */
+export function recordedTrials(contrast: PhonologicalContrast, options?: SpeakerFilterOptions) {
+  return contrast.pairs.flatMap((pair) =>
+    recordedSpeakers(pair, options).map((speaker) => ({ contrast, pair, speaker }))
+  );
+}
+
+/** Held-out test trials reserved for measuring transfer to unseen voices/material. */
+export function reservedTrials(contrast: PhonologicalContrast) {
+  return recordedTrials(contrast, { onlyReserved: true });
 }
 
 export function nextRecordedTrial(trials: ReturnType<typeof recordedTrials>, previous?: (typeof trials)[number]) {
@@ -31,11 +48,10 @@ export function nextRecordedTrial(trials: ReturnType<typeof recordedTrials>, pre
 
 /**
  * Trials for a perception block: contrasts take turns and each trial moves to another voice or
- * pair when the bank has one. A bank with a single recorded pair repeats it; the target word is
- * drawn at random for every trial, so the answer is never predictable.
+ * pair when the bank has one. Never uses clips marked `reservedForTest`.
  */
 export function buildPerceptionRound(contrasts: readonly PhonologicalContrast[], count: number) {
-  const pools = contrasts.map(recordedTrials).filter((pool) => pool.length > 0);
+  const pools = contrasts.map((c) => recordedTrials(c)).filter((pool) => pool.length > 0);
   const round: ReturnType<typeof recordedTrials> = [];
   let previous: (typeof round)[number] | undefined;
   for (let index = 0; index < count && pools.length; index++) {
@@ -45,4 +61,42 @@ export function buildPerceptionRound(contrasts: readonly PhonologicalContrast[],
     previous = next;
   }
   return round;
+}
+
+export interface PerceptionPoolSummary {
+  practiced: { correct: number; total: number };
+  unseen: { correct: number; total: number };
+}
+
+/**
+ * Splits perception trial results into practiced clips vs held-out (`reservedForTest`) clips
+ * so learners can tell genuine perceptual transfer from familiarity with one recording.
+ */
+export function summarizePerceptionByPool(
+  contrast: PhonologicalContrast,
+  events: readonly LearningEvent[]
+): PerceptionPoolSummary {
+  const practicedKeys = new Set(
+    recordedTrials(contrast).map(({ pair, speaker }) => JSON.stringify([pair.id, speaker.id]))
+  );
+  const unseenKeys = new Set(
+    reservedTrials(contrast).map(({ pair, speaker }) => JSON.stringify([pair.id, speaker.id]))
+  );
+
+  const practiced = { correct: 0, total: 0 };
+  const unseen = { correct: 0, total: 0 };
+
+  for (const event of events) {
+    if (event.kind !== 'perception_trial' || event.payload.contrastId !== contrast.id) continue;
+    const key = JSON.stringify([event.payload.pairId, event.payload.speakerId]);
+    if (unseenKeys.has(key)) {
+      unseen.total += 1;
+      if (event.payload.correct) unseen.correct += 1;
+    } else if (practicedKeys.has(key)) {
+      practiced.total += 1;
+      if (event.payload.correct) practiced.correct += 1;
+    }
+  }
+
+  return { practiced, unseen };
 }
