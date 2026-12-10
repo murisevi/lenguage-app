@@ -3,12 +3,23 @@ import { useEffect, useRef, useState } from 'react';
 import {
   isLearnerDefinedNodeId,
   makeCardKey,
+  nodeContext,
   type KnowledgeNode,
+  type NodeEdgeRelation,
 } from '@lenguage/core';
 import { useAudioPlayback } from '../audio/speechEngine.ts';
+import { ConfusablesDrill } from './ConfusablesDrill.tsx';
 import { PlaybackSpeedControl } from './PlaybackSpeedControl.tsx';
 import { TutorPanel, type TutorContext } from './TutorPanel.tsx';
 import { MISSING_GLOSS, useLearner } from '../state/LearnerProvider.tsx';
+
+const RELATION_LABEL: Record<NodeEdgeRelation, string> = {
+  inflection_of: 'flexión',
+  compound_of: 'compuesto',
+  contains: 'contiene',
+  confuses_with: 'se confunde con',
+  requires: 'pide',
+};
 
 /** Prefix of placeholder nodes for proper names and figures, which are not part of the lexicon. */
 export const NON_LEXICAL_PREFIX = 'nonlexical:';
@@ -39,7 +50,7 @@ export function NodeInspectorSheet({
   onAddedToSrs,
   tutor,
 }: NodeInspectorSheetProps) {
-  const { pack, projection, nodeMap, preferences, remainingNewToday, appendEvent, enrollNodes } = useLearner();
+  const { pack, projection, events, allContents, nodeMap, preferences, remainingNewToday, appendEvent, enrollNodes } = useLearner();
   const audio = useAudioPlayback();
   const stopAudio = audio.stop;
 
@@ -48,6 +59,7 @@ export function NodeInspectorSheet({
   const [capNotice, setCapNotice] = useState<string | null>(null);
   const [glossRequiredHint, setGlossRequiredHint] = useState(false);
   const [dragOffset, setDragOffset] = useState(0);
+  const [drillTarget, setDrillTarget] = useState<KnowledgeNode | null>(null);
 
   const savingRef = useRef(false);
   const touchStartYRef = useRef<number | null>(null);
@@ -59,6 +71,7 @@ export function NodeInspectorSheet({
     setCapNotice(null);
     setGlossRequiredHint(false);
     setDragOffset(0);
+    setDrillTarget(null);
   }, [node?.id]);
 
   // Escape closes the sheet on desktop and keyboard-equipped tablets.
@@ -99,6 +112,15 @@ export function NodeInspectorSheet({
       (e.sourceId === node.id || e.targetId === node.id) &&
       e.relation === 'confuses_with'
   );
+  const ctx = !isNonLexical ? nodeContext(node.id, events, allContents, pack.edges) : null;
+  const seenSurface = tutor?.focus?.trim();
+  const seenFormDiffers =
+    Boolean(seenSurface) &&
+    seenSurface!.toLocaleLowerCase(pack.id) !== shown.display.toLocaleLowerCase(pack.id);
+  const seenFormNote = seenSurface
+    ? shown.formNotesEs?.[seenSurface.toLocaleLowerCase(pack.id)]
+    : undefined;
+  const otherRelated = (ctx?.related ?? []).filter((rel) => rel.relation !== 'compound_of');
   const grammarNote = node.grammarNoteId
     ? pack.grammarNotes.find((g) => g.id === node.grammarNoteId)
     : undefined;
@@ -373,7 +395,84 @@ export function NodeInspectorSheet({
           {confusableEdges.length > 0 && (
             <div className="mt-2 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs text-[var(--muted)]">
               <strong className="text-[var(--ink)]">Atención al oído: </strong>
-              {confusableEdges.map((e) => e.noteEs).join(' ')}
+              {confusableEdges.map((e) => e.noteEs).filter(Boolean).join(' ')}
+              {ctx && ctx.confusables.length > 0 && (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  {ctx.confusables.map((otherId) => {
+                    const other = nodeMap.get(otherId);
+                    if (!other) return null;
+                    return (
+                      <span key={otherId} className="inline-flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => onSelectNode(other)}
+                          className="inline-flex min-h-11 items-center rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 font-bold text-[var(--ink)]"
+                        >
+                          <span lang={pack.id}>{other.display}</span>
+                          <span className="ml-1 font-normal text-[var(--muted)]">({other.glossEs})</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDrillTarget(drillTarget?.id === other.id ? null : other)}
+                          className="inline-flex min-h-11 items-center rounded-full bg-[var(--ink)] px-3.5 font-bold text-white"
+                        >
+                          {drillTarget?.id === other.id ? 'Ocultar práctica' : 'Practicar confusión'}
+                        </button>
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {drillTarget && (
+            <ConfusablesDrill
+              key={`${shown.id}|${drillTarget.id}`}
+              nodeA={shown}
+              nodeB={drillTarget}
+              onClose={() => setDrillTarget(null)}
+            />
+          )}
+
+          {/* Seen surface form & origin sentence */}
+          {(seenFormDiffers || seenFormNote || ctx?.firstSeen) && (
+            <div className="mt-2 flex flex-col gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs">
+              {(seenFormDiffers || seenFormNote) && (
+                <p>
+                  <strong className="text-[var(--ink)]">Forma vista: </strong>
+                  <span lang={pack.id} className="font-semibold text-[var(--ink)]">{seenSurface}</span>
+                  {seenFormNote && <span className="text-[var(--muted)]"> · {seenFormNote}</span>}
+                </p>
+              )}
+              {ctx?.firstSeen && (
+                <p>
+                  <strong className="text-[var(--ink)]">Frase de origen: </strong>
+                  <span lang={pack.id} className="text-[var(--ink)]">«{ctx.firstSeen.text}»</span>
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* Other related words */}
+          {otherRelated.length > 0 && (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs">
+              <strong className="text-[var(--ink)]">Relacionadas:</strong>
+              {otherRelated.map((rel) => {
+                const target = nodeMap.get(rel.nodeId);
+                if (!target) return null;
+                return (
+                  <button
+                    key={`${rel.nodeId}|${rel.relation}`}
+                    type="button"
+                    onClick={() => onSelectNode(target)}
+                    className="inline-flex min-h-11 items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 font-semibold text-[var(--ink)]"
+                  >
+                    <span lang={pack.id}>{target.display}</span>
+                    <span className="text-[11px] text-[var(--muted)]">({RELATION_LABEL[rel.relation]})</span>
+                  </button>
+                );
+              })}
             </div>
           )}
 

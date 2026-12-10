@@ -511,3 +511,93 @@ describe('review that explains itself (7.1)', () => {
     expect(exampleSentencesFor('da:hej', contents)).toEqual([{ text: 'Hej, Ana!', translationEs: '¡Hola, Ana!', contentId: 'c1', sentenceId: 's1' }]);
   });
 });
+
+describe('connected node inspector and confusables (8.1)', () => {
+  test('nodeContext finds earliest lookup sentence, related nodes, and confusables', async () => {
+    const { nodeContext, buildConfusableDrill } = await import('../src/index.ts');
+    const contents = [
+      {
+        id: 'c1',
+        sentences: [
+          {
+            id: 's1',
+            idx: 0,
+            text: 'Jeg drikker en kaffe.',
+            translationEs: 'Bebo un café.',
+            tokens: [
+              { surface: 'Jeg', nodeId: 'da:jeg' },
+              { surface: 'drikker', nodeId: 'da:drikke' },
+              { surface: 'en', nodeId: 'da:en' },
+              { surface: 'kaffe', nodeId: 'da:kaffe' },
+              { surface: '.', isPunctuation: true },
+            ],
+          },
+        ],
+      },
+      {
+        id: 'c2',
+        sentences: [
+          {
+            id: 's2',
+            idx: 0,
+            text: 'Kaffen er varm.',
+            translationEs: 'El café está caliente.',
+            tokens: [
+              { surface: 'Kaffen', nodeId: 'da:kaffe' },
+              { surface: 'er', nodeId: 'da:vaere' },
+              { surface: 'varm', nodeId: 'da:varm' },
+              { surface: '.', isPunctuation: true },
+            ],
+          },
+          {
+            id: 's3',
+            idx: 1,
+            text: 'Jeg køber kage.',
+            translationEs: 'Compro pastel.',
+            tokens: [
+              { surface: 'Jeg', nodeId: 'da:jeg' },
+              { surface: 'køber', nodeId: 'da:kobe' },
+              { surface: 'kage', nodeId: 'da:kage' },
+              { surface: '.', isPunctuation: true },
+            ],
+          },
+        ],
+      },
+    ] as unknown as ContentItem[];
+
+    const edges = [
+      { sourceId: 'da:kaffe', targetId: 'da:kage', relation: 'confuses_with' as const, noteEs: 'kaffe / kage' },
+      { sourceId: 'da:kaffebar', targetId: 'da:kaffe', relation: 'compound_of' as const },
+    ];
+
+    const events: LearningEvent[] = [
+      {
+        ...at('2026-12-08T10:00:00.000Z'),
+        kind: 'node_lookup',
+        payload: { nodeId: 'da:kaffe', contentId: 'c2', sentenceId: 's2', addedToSrs: false },
+      },
+      {
+        ...at('2026-12-09T10:00:00.000Z'),
+        kind: 'node_lookup',
+        payload: { nodeId: 'da:kaffe', contentId: 'c1', sentenceId: 's1', addedToSrs: false },
+      },
+    ];
+
+    const ctx = nodeContext('da:kaffe', events, contents, edges);
+    expect(ctx.firstSeen).toEqual({
+      contentId: 'c2',
+      sentenceId: 's2',
+      text: 'Kaffen er varm.',
+      surface: 'Kaffen',
+    });
+    expect(ctx.related).toEqual([{ nodeId: 'da:kaffebar', relation: 'compound_of', noteEs: undefined }]);
+    expect(ctx.confusables).toEqual(['da:kage']);
+
+    const drill = buildConfusableDrill('da:kaffe', 'da:kage', contents);
+    expect(drill.length).toBe(3);
+    expect(drill[0]!.answer).toBe('da:kaffe');
+    expect(drill[1]!.answer).toBe('da:kage');
+    expect(drill[1]!.sentence).toBe('Jeg køber _____.');
+    expect(drill[1]!.options).toEqual(['da:kaffe', 'da:kage']);
+  });
+});

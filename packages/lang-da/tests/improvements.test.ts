@@ -90,3 +90,23 @@ describe('lang-da · writing hints and transfer prompts (6.1)', () => {
     expect(review.issues.some((issue) => issue.kind === 'word_order')).toBe(true);
   });
 });
+
+describe('lang-da · node context and confusables (8.1)', () => {
+  test('existing confuses_with pairs build context and drill items from pack contents', async () => {
+    const { nodeContext, buildConfusableDrill } = await import('@lenguage/core');
+    const confusableEdges = danishPack.edges.filter((e) => e.relation === 'confuses_with');
+    expect(confusableEdges.length).toBeGreaterThan(0);
+
+    for (const edge of confusableEdges) {
+      const ctx = nodeContext(edge.sourceId, [], danishPack.seedContents, danishPack.edges);
+      expect(ctx.confusables).toContain(edge.targetId);
+      const drill = buildConfusableDrill(edge.sourceId, edge.targetId, danishPack.seedContents, danishPack.nodes);
+      expect(drill.length).toBeGreaterThanOrEqual(2);
+      for (const item of drill) {
+        expect(item.sentence).toContain('_____');
+        expect(item.options).toEqual([edge.sourceId, edge.targetId]);
+        expect([edge.sourceId, edge.targetId]).toContain(item.answer);
+      }
+    }
+  });
+});

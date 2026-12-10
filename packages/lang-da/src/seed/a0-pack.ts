@@ -61,6 +61,8 @@ export const DANISH_A0_NODES: KnowledgeNode[] = [
     frequencyRank: 18,
     cefrBand: 'A0',
     orthographyHints: [{ symbol: 'sin ˀ', noteEs: 'sin stød (a diferencia de «hund», perro)' }],
+    exampleSentence: 'Hun bor i København.',
+    exampleTranslationEs: 'Ella vive en Copenhague.',
   },
   {
     id: 'da:han',
@@ -110,6 +112,8 @@ export const DANISH_A0_NODES: KnowledgeNode[] = [
       { symbol: 'd', noteEs: 'muda en «nd»' },
       { symbol: 'ˀ', noteEs: 'stød en la «n»: la distingue de «hun» (ella)' },
     ],
+    exampleSentence: 'Vi har en lille hund.',
+    exampleTranslationEs: 'Tenemos un perro pequeño.',
   },
   {
     id: 'da:det',
@@ -1145,6 +1149,8 @@ export const DANISH_A0_NODES: KnowledgeNode[] = [
     partOfSpeech: 'pronombre',
     frequencyRank: 23,
     cefrBand: 'A0',
+    exampleSentence: 'Her kan man købe frisk brød.',
+    exampleTranslationEs: 'Aquí se puede comprar pan fresco.',
   },
   {
     id: 'da:mand',
@@ -1160,6 +1166,8 @@ export const DANISH_A0_NODES: KnowledgeNode[] = [
     gender: 'en',
     frequencyRank: 95,
     cefrBand: 'A0',
+    exampleSentence: 'Min mand arbejder i Aarhus.',
+    exampleTranslationEs: 'Mi marido trabaja en Aarhus.',
   },
   {
     id: 'da:kunne',
