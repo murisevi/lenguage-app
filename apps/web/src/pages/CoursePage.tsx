@@ -31,7 +31,8 @@ export function CoursePage() {
           <h1 className="font-display text-4xl font-extrabold tracking-tight">Curso</h1>
           <p className="text-xs font-medium text-[var(--muted)]">
             Ruta guiada de {pack.name.toLowerCase()} · {courseProgress.completed} de{' '}
-            {courseProgress.total} unidades completadas
+            {courseProgress.total} unidades superadas
+            {courseProgress.skipped > 0 ? ` (${courseProgress.skipped} ${courseProgress.skipped === 1 ? 'omitida' : 'omitidas'})` : ''}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -178,6 +179,7 @@ export function CoursePage() {
                 <ol className="grid grid-cols-1 gap-3 md:grid-cols-2">
                   {sortedUnits.map((unit) => {
                     const isDone = projection.completedUnitIds.has(unit.id);
+                    const status = projection.unitOutcomes.get(unit.id);
                     const isNext = next?.unit.id === unit.id;
 
                     return (
@@ -204,10 +206,15 @@ export function CoursePage() {
                                     Siguiente paso
                                   </span>
                                 )}
-                                {isDone && (
+                                {isDone && status === 'skipped' && (
+                                  <span className="inline-flex items-center gap-1 rounded-full border border-dashed border-[var(--muted)] px-2 py-0.5 text-[10px] font-bold text-[var(--muted)]">
+                                    Omitida · volver
+                                  </span>
+                                )}
+                                {isDone && status !== 'skipped' && (
                                   <span className="inline-flex items-center gap-1 rounded-full bg-[var(--strand-study)]/20 px-2 py-0.5 text-[10px] font-bold text-[var(--ink)]">
                                     <CheckCircle2 className="h-3 w-3 text-[var(--strand-study)]" />
-                                    Completada
+                                    {status === 'demonstrated' ? 'Demostrada' : 'Practicada'}
                                   </span>
                                 )}
                               </div>

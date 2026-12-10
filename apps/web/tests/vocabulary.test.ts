@@ -37,7 +37,8 @@ test('free practice includes completed units without enrollment and explicitly s
     { ...base, kind: 'card_enrolled', payload: { nodeId: 'da:tog', skill: 'listening_meaning', source: 'seed' } },
   ];
   const { units, saved, all } = studiedVocabulary(groups, events, nodes);
-  expect(units.map(group => group.unit.id)).toEqual([first.unit.id]);
+  expect(units.map(group => [group.unit.id, group.status])).toEqual([[first.unit.id, 'practiced'], [skipped.id, 'skipped']]);
+  expect(practiceScopes({ units, saved, all }).find(scope => scope.value === skipped.id)?.label).toBe(`${skipped.titleEs} (omitida)`);
   expect(saved.map(word => word.id)).toEqual(['da:by', 'da:kort', 'da:tog']);
   expect(all).toHaveLength(first.words.length + 2);
   expect(all.some(word => word.id === 'da:vej')).toBe(false);

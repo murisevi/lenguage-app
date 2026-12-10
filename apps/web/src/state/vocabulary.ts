@@ -10,6 +10,13 @@ export interface VocabularyGroup {
   words: VocabularyWord[];
 }
 
+/** How the learner moved past a unit, as far as the vocabulary is concerned. */
+export type StudiedUnitStatus = 'practiced' | 'demonstrated' | 'skipped';
+
+export interface StudiedGroup extends VocabularyGroup {
+  status: StudiedUnitStatus;
+}
+
 export function courseVocabulary(pack: LanguagePack): VocabularyGroup[] {
   const nodes = new Map(pack.nodes.map(node => [node.id, node]));
   return getCourseUnits(pack).map(({ module, unit }) => {
@@ -48,18 +55,31 @@ export function courseVocabulary(pack: LanguagePack): VocabularyGroup[] {
 }
 
 export function studiedVocabulary(groups: VocabularyGroup[], events: readonly LearningEvent[], nodes: ReadonlyMap<string, KnowledgeNode>) {
-  const completed = new Set<string>();
+  const statuses = new Map<string, StudiedUnitStatus>();
+  const rank: Record<StudiedUnitStatus, number> = { skipped: 0, practiced: 1, demonstrated: 2 };
   const savedIds = new Set<string>();
   for (const event of events) {
-    if (event.kind === 'course_unit_completed' && event.payload.outcome === 'completed') completed.add(event.payload.unitId);
+    if (event.kind === 'course_unit_completed') {
+      const { outcome, practiceScore } = event.payload;
+      const status: StudiedUnitStatus =
+        outcome === 'skipped' ? 'skipped' : outcome === 'tested_out' || (practiceScore ?? 0) >= 0.8 ? 'demonstrated' : 'practiced';
+      const previous = statuses.get(event.payload.unitId);
+      if (!previous || rank[status] > rank[previous]) statuses.set(event.payload.unitId, status);
+    }
     if (event.kind === 'node_lookup' && event.payload.addedToSrs) savedIds.add(event.payload.nodeId);
     // Older readers used "seed" even when the learner expressly added a dialogue's words.
     if (event.kind === 'card_enrolled' && event.payload.source !== 'auto_unlock') savedIds.add(event.payload.nodeId);
     if (event.kind === 'node_annotated') savedIds.add(event.payload.nodeId);
   }
-  const units = groups.filter(group => completed.has(group.unit.id));
+  // Skipped units stay out of «everything studied» but remain available on their own, so the learner
+  // can check whether they really knew them.
+  const units: StudiedGroup[] = groups.flatMap(group => {
+    const status = statuses.get(group.unit.id);
+    return status ? [{ ...group, status }] : [];
+  });
   const saved = [...savedIds].flatMap(id => nodes.get(id) ?? []);
-  const all = [...new Map([...units.flatMap(group => group.words), ...saved].map(word => [word.id, word])).values()];
+  const studiedWords = units.filter(group => group.status !== 'skipped').flatMap(group => group.words);
+  const all = [...new Map([...studiedWords, ...saved].map(word => [word.id, word])).values()];
   return { units, saved, all };
 }
 
@@ -94,7 +114,12 @@ export interface PracticeScope {
 export function practiceScopes(studied: ReturnType<typeof studiedVocabulary>): PracticeScope[] {
   return [
     { value: '', code: 'Todo', label: 'Todo lo estudiado', words: studied.all },
-    ...studied.units.map(({ unit, words }) => ({ value: unit.id, code: unit.code, label: unit.titleEs, words })),
+    ...studied.units.map(({ unit, words, status }) => ({
+      value: unit.id,
+      code: unit.code,
+      label: status === 'skipped' ? `${unit.titleEs} (omitida)` : unit.titleEs,
+      words,
+    })),
     ...(studied.saved.length ? [{ value: 'saved', code: '★', label: 'Guardadas', words: studied.saved }] : []),
   ];
 }

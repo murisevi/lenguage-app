@@ -427,7 +427,7 @@ export function ProgressPage() {
                   : 'text-[var(--muted)]'
               }`}
             />
-            Racha: {projection.streakDays} {projection.streakDays === 1 ? 'día' : 'días'}
+            Racha de sesiones completas: {projection.streakDays} {projection.streakDays === 1 ? 'día' : 'días'}
           </span>
         </div>
 

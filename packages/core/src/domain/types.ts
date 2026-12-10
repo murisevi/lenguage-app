@@ -500,7 +500,14 @@ export interface LearnerPreferences {
   implicitReviewBoostFactor: number;
   implicitReviewCooldownHours: number;
   explanationLanguage: 'es' | 'en';
+  /** Weekly habit goal: active days or minutes per week. */
+  weeklyGoalUnit: 'days' | 'minutes';
+  weeklyGoalTarget: number;
+  /** Why the learner studies the language; `unset` until the welcome asks. */
+  learningGoal: LearningGoal;
 }
+
+export type LearningGoal = 'unset' | 'live' | 'exam' | 'travel' | 'curious';
 
 export const DEFAULT_LEARNER_PREFERENCES: LearnerPreferences = {
   dailyMinutes: 20,
@@ -512,6 +519,9 @@ export const DEFAULT_LEARNER_PREFERENCES: LearnerPreferences = {
   implicitReviewBoostFactor: 0.3,
   implicitReviewCooldownHours: 4,
   explanationLanguage: 'es',
+  weeklyGoalUnit: 'days',
+  weeklyGoalTarget: 5,
+  learningGoal: 'unset',
 };
 
 /** Preferences that change the shared schedule and are therefore synced between devices. */
@@ -521,6 +531,9 @@ export const SYNCED_PREFERENCE_KEYS = [
   'desiredRetentionReceptive',
   'desiredRetentionProductive',
   'explanationLanguage',
+  'weeklyGoalUnit',
+  'weeklyGoalTarget',
+  'learningGoal',
 ] as const;
 export type SyncedPreferences = Pick<LearnerPreferences, (typeof SYNCED_PREFERENCE_KEYS)[number]>;
 

@@ -1,5 +1,5 @@
 import type { LanguagePack } from '../contracts/language-pack.ts';
-import type { CourseModule, CourseUnit, LearnerProjection } from '../domain/types.ts';
+import type { CourseModule, CourseUnit, GuidedPracticeItem, LearnerProjection } from '../domain/types.ts';
 
 export interface CourseUnitEntry {
   module: CourseModule;
@@ -119,4 +119,25 @@ export function findCourseUnitByDialogueId(
   contentId: string
 ): CourseUnitEntry | undefined {
   return getCourseUnits(pack).find((entry) => entry.unit.dialogueContentId === contentId);
+}
+
+export type ChoicePracticeItem = Extract<GuidedPracticeItem, { kind: 'listen_choose' | 'fill_choice' }>;
+
+/**
+ * Items for the «I already know this» check of a unit: up to `count` choice items, taken from the end
+ * of the unit (where its exercises are hardest) and alternating kinds when possible.
+ */
+export function pickUnitCheckItems(unit: CourseUnit, count = 3): ChoicePracticeItem[] {
+  const choice = unit.practiceItems.filter(
+    (item): item is ChoicePracticeItem => item.kind === 'listen_choose' || item.kind === 'fill_choice'
+  );
+  const listen = choice.filter((item) => item.kind === 'listen_choose').reverse();
+  const fill = choice.filter((item) => item.kind === 'fill_choice').reverse();
+  const picked: ChoicePracticeItem[] = [];
+  while (picked.length < count && (listen.length > 0 || fill.length > 0)) {
+    const fromListen = picked.length % 2 === 0 ? listen.shift() ?? fill.shift() : fill.shift() ?? listen.shift();
+    if (fromListen) picked.push(fromListen);
+  }
+  // Keep curriculum order so the check reads like the unit.
+  return picked.sort((a, b) => choice.indexOf(a) - choice.indexOf(b));
 }

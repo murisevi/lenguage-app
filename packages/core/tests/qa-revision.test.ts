@@ -167,6 +167,9 @@ describe('packages/core · Zod sync & API contracts (QA-01, QA-02, QA-14, QA-44)
       desiredRetentionReceptive: 0.85,
       desiredRetentionProductive: 0.9,
       explanationLanguage: 'es',
+      weeklyGoalUnit: 'days',
+      weeklyGoalTarget: 5,
+      learningGoal: 'unset',
     }).success).toBe(true);
 
     expect(LearnerPreferencesSchema.safeParse(DEFAULT_LEARNER_PREFERENCES).success).toBe(true);

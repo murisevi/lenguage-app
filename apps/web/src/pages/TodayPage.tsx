@@ -17,6 +17,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChoiceChips } from '../components/ChoiceChips.tsx';
 import { StrandHouses } from '../components/StrandHouses.tsx';
+import { WeeklyGoalCard } from '../components/WeeklyGoalCard.tsx';
 import { useLearner } from '../state/LearnerProvider.tsx';
 import type { SyncState } from '../sync/syncEngine.ts';
 
@@ -218,7 +219,7 @@ export function TodayPage() {
             <h1 className="font-display text-4xl font-extrabold tracking-tight">Hoy</h1>
             <span
               className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-bold tabular-nums"
-              title="Días seguidos con sesión completada"
+              title="Días seguidos con una sesión estándar completa"
             >
               <Flame
                 className={`h-3.5 w-3.5 ${
@@ -227,7 +228,7 @@ export function TodayPage() {
                     : 'text-[var(--muted)]'
                 }`}
               />
-              Racha: {projection.streakDays} {projection.streakDays === 1 ? 'día' : 'días'}
+              Sesiones seguidas: {projection.streakDays} {projection.streakDays === 1 ? 'día' : 'días'}
             </span>
             {doneToday && (
               <span className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--strand-study)] px-3 text-xs font-bold text-[var(--ink)]">
@@ -255,6 +256,8 @@ export function TodayPage() {
           {formatSyncBadge(syncStatus, pendingSyncCount)}
         </button>
       </header>
+
+      <WeeklyGoalCard projection={projection} />
 
       {/* Guided Course Next Step Banner */}
       {courseProgress.nextRecommended && (

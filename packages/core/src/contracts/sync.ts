@@ -15,6 +15,9 @@ export const SyncedPreferencesSchema = z.object({
   desiredRetentionReceptive: z.number().min(0.7).max(0.97),
   desiredRetentionProductive: z.number().min(0.7).max(0.97),
   explanationLanguage: z.enum(['es', 'en']),
+  weeklyGoalUnit: z.enum(['days', 'minutes']),
+  weeklyGoalTarget: z.number().int().min(1).max(1500),
+  learningGoal: z.enum(['unset', 'live', 'exam', 'travel', 'curious']),
 });
 
 export const LearnerPreferencesSchema = SyncedPreferencesSchema.extend({

@@ -16,6 +16,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   findCourseUnit,
   isLearnerDefinedNodeId,
+  pickUnitCheckItems,
   learnerDefinedNodeId,
   makeCardKey,
   type ContentToken,
@@ -30,7 +31,9 @@ import { PlaybackSpeedControl } from '../components/PlaybackSpeedControl.tsx';
 import { TheoryCardView } from '../components/TheoryCardView.tsx';
 import type { TutorContext } from '../components/TutorPanel.tsx';
 import { WritingPractice } from '../components/WritingPractice.tsx';
+import { ChoiceQuiz } from '../components/ChoiceQuiz.tsx';
 import { createActiveTimer } from '../state/activeTime.ts';
+import { practiceItemToQuiz } from '../state/quiz.ts';
 import { learnerNode, useLearner } from '../state/LearnerProvider.tsx';
 
 type UnitStepId = 'theory' | 'vocab' | 'practice' | 'dialogue' | 'production';
@@ -138,13 +141,15 @@ function UnitRunner({ unitId }: { unitId: string }) {
 
   const [stepIdx, setStepIdx] = useState(0);
   const [completedState, setCompletedState] = useState<{
-    outcome: 'completed' | 'skipped';
+    outcome: 'completed' | 'skipped' | 'tested_out';
     enrolledIds: NodeId[];
     deferredIds: NodeId[];
     practiceCorrect: number;
     practiceTotal: number;
   } | null>(null);
   const [saving, setSaving] = useState(false);
+  // «Ya lo sé»: a short check from the unit's own exercises before moving on.
+  const [check, setCheck] = useState<'idle' | 'running' | 'failed'>('idle');
 
   // Guided practice state
   const [practiceIdx, setPracticeIdx] = useState(0);
@@ -203,6 +208,7 @@ function UnitRunner({ unitId }: { unitId: string }) {
   }
 
   const { module: mod, unit, nextUnit } = entry;
+  const checkItems = pickUnitCheckItems(unit);
   const alreadyDone = projection.completedUnitIds.has(unit.id);
   const activeStep = steps[stepIdx];
   const activePractice: GuidedPracticeItem | undefined = unit.practiceItems[practiceIdx];
@@ -223,7 +229,7 @@ function UnitRunner({ unitId }: { unitId: string }) {
     setStepIdx(Math.max(0, Math.min(steps.length - 1, index)));
   };
 
-  const finishUnit = async (outcome: 'completed' | 'skipped') => {
+  const finishUnit = async (outcome: 'completed' | 'skipped' | 'tested_out') => {
     if (completingRef.current) return;
     completingRef.current = true;
     setSaving(true);
@@ -259,7 +265,7 @@ function UnitRunner({ unitId }: { unitId: string }) {
 
       await recordCourseUnitCompleted({
         unitId: unit.id,
-        durationMs: outcome === 'completed' ? unitOnlyMs : 0,
+        durationMs: outcome === 'completed' ? unitOnlyMs : outcome === 'tested_out' ? activeMs : 0,
         outcome,
         timing: 'active',
         practiceScore:
@@ -315,11 +321,26 @@ function UnitRunner({ unitId }: { unitId: string }) {
             <CheckCircle2 className="mt-0.5 h-8 w-8 flex-none text-[var(--strand-study)]" />
             <div>
               <h1 className="font-display text-3xl font-extrabold tracking-tight">
-                {completedState.outcome === 'skipped' ? 'Unidad marcada como vista' : 'Unidad completada'}
+                {completedState.outcome === 'skipped'
+                  ? 'Unidad omitida'
+                  : completedState.outcome === 'tested_out'
+                    ? 'Unidad demostrada'
+                    : 'Unidad completada'}
               </h1>
               <p className="mt-1 text-sm text-[var(--muted)]">{unit.titleEs}</p>
             </div>
           </div>
+          {completedState.outcome === 'skipped' && (
+            <p className="text-sm text-[var(--muted)]">
+              El curso sigue adelante. Sus palabras quedan en Repaso → práctica libre como «omitida» por si quieres comprobarlas, y
+              puedes volver a la unidad desde Curso cuando quieras.
+            </p>
+          )}
+          {completedState.outcome === 'tested_out' && (
+            <p className="text-sm text-[var(--muted)]">
+              Acertaste la comprobación, así que cuenta como demostrada y sus palabras entran en tu práctica libre.
+            </p>
+          )}
 
           {completedState.outcome === 'completed' && completedState.practiceTotal > 0 && (
             <div className="rounded-2xl bg-[var(--bg)] p-4 text-sm">
@@ -477,6 +498,63 @@ function UnitRunner({ unitId }: { unitId: string }) {
     );
   };
 
+  if (check !== 'idle') {
+    return (
+      <div className="mx-auto flex w-full max-w-xl flex-col gap-5 py-4">
+        <button
+          type="button"
+          onClick={() => setCheck('idle')}
+          className="inline-flex h-10 w-fit items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 text-xs font-bold"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Volver a la unidad
+        </button>
+        {check === 'running' ? (
+          <ChoiceQuiz
+            header={
+              <div>
+                <h1 className="font-display text-2xl font-extrabold">¿Ya lo sabes? Compruébalo</h1>
+                <p className="mt-1 text-sm text-[var(--muted)]">
+                  {checkItems.length} preguntas de la unidad {unit.code}. Si aciertas todas, cuenta como demostrada.
+                </p>
+              </div>
+            }
+            questions={checkItems.map((item) => practiceItemToQuiz(item, pack.bcp47SpeechTag, pack.id))}
+            langTag={pack.id}
+            doneLabel="Ver resultado"
+            onDone={(answers) => {
+              if (answers.every((answer) => answer.correct)) void finishUnit('tested_out');
+              else setCheck('failed');
+            }}
+          />
+        ) : (
+          <section className="flex flex-col gap-3 rounded-[28px] border-2 border-[var(--ink)] bg-[var(--surface)] p-6">
+            <h1 className="font-display text-2xl font-extrabold">Aún hay algo que repasar</h1>
+            <p className="text-sm text-[var(--muted)]">
+              Fallaste alguna pregunta. Hacer la unidad lleva unos {unit.estimatedMinutes} minutos; también puedes omitirla y
+              volver más tarde.
+            </p>
+            <button
+              type="button"
+              onClick={() => setCheck('idle')}
+              className="inline-flex min-h-12 items-center justify-center rounded-full bg-[var(--ink)] px-6 text-sm font-bold text-white"
+            >
+              Hacer la unidad
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void finishUnit('skipped')}
+              className="inline-flex min-h-12 items-center justify-center rounded-full border border-[var(--border)] px-6 text-sm font-bold disabled:opacity-50"
+            >
+              Omitir igualmente
+            </button>
+          </section>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="flex min-h-[calc(100dvh-40px)] flex-col gap-5">
       {/* Top bar: back + clickable step pills + skip */}
@@ -499,7 +577,11 @@ function UnitRunner({ unitId }: { unitId: string }) {
           <button
             type="button"
             disabled={saving}
-            onClick={() => void finishUnit('skipped')}
+            onClick={() => {
+              audio.stop();
+              if (checkItems.length > 0) setCheck('running');
+              else void finishUnit('skipped');
+            }}
             className="inline-flex h-9 items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--bg)] px-3 text-xs font-semibold text-[var(--muted)] hover:border-[var(--ink)] hover:text-[var(--ink)] disabled:opacity-50"
           >
             <SkipForward className="h-3.5 w-3.5" />
