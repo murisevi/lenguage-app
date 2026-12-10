@@ -421,6 +421,11 @@ export function LibraryPage() {
                         {item.id === plannedInputId ? 'Recomendado' : 'Siguiente'}
                       </span>
                     )}
+                    {(!item.audioMediaId || localMediaIds.has(item.audioMediaId)) && (
+                      <span className="inline-flex h-5 flex-none items-center rounded-full border border-[var(--border)] bg-[var(--bg)] px-2 text-[10px] font-bold text-[var(--muted)]">
+                        Sin red
+                      </span>
+                    )}
                     {completed && (
                       <CheckCircle2
                         aria-label="Completado"

@@ -27,6 +27,16 @@ registerRoute(
   })
 );
 registerRoute(
+  /^\/audio\//i,
+  new CacheFirst({
+    cacheName: 'klang-audio-offline-v1',
+    plugins: [
+      new RangeRequestsPlugin(),
+      new ExpirationPlugin({ maxEntries: 800, maxAgeSeconds: 60 * 60 * 24 * 180 }),
+    ],
+  })
+);
+registerRoute(
   /^https:\/\/fonts\.(googleapis|gstatic)\.com\//i,
   new CacheFirst({
     cacheName: 'google-fonts-cache',

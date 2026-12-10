@@ -26,6 +26,7 @@ import {
   type ImportBackupReport,
 } from '../db/localDb.ts';
 import { useLearner } from '../state/LearnerProvider.tsx';
+import { readStorageDiagnostics, type StorageDiagnostics } from '../state/offline.ts';
 import type { SyncState } from '../sync/syncEngine.ts';
 
 const HOURS_FORMATTER = new Intl.NumberFormat('es-ES', {
@@ -127,10 +128,24 @@ export function ProgressPage() {
   const [importReport, setImportReport] = useState<ImportBackupReport | null>(null);
   const [mediaInventory, setMediaInventory] = useState<{ count: number; bytes: number } | null>(null);
   const [lastBackupAt, setLastBackupAt] = useState<string | null>(null);
+  const [storageDiag, setStorageDiag] = useState<StorageDiagnostics | null>(null);
+  const [persistingStorage, setPersistingStorage] = useState(false);
   useEffect(() => {
     void getMediaInventory().then(setMediaInventory).catch(() => setMediaInventory(null));
     void getLastBackupAt().then(setLastBackupAt).catch(() => setLastBackupAt(null));
+    void readStorageDiagnostics().then(setStorageDiag).catch(() => setStorageDiag(null));
   }, []);
+
+  const handleRequestPersist = async () => {
+    if (persistingStorage || typeof navigator === 'undefined' || !navigator.storage?.persist) return;
+    setPersistingStorage(true);
+    try {
+      await navigator.storage.persist();
+      setStorageDiag(await readStorageDiagnostics());
+    } finally {
+      setPersistingStorage(false);
+    }
+  };
   const [retryingUploadKey, setRetryingUploadKey] = useState<string | null>(null);
   const [dismissingEventId, setDismissingEventId] = useState<string | null>(null);
 
@@ -885,6 +900,58 @@ export function ProgressPage() {
               ? `Última copia: ${new Date(lastBackupAt).toLocaleString('es-ES', { dateStyle: 'medium', timeStyle: 'short' })}.`
               : 'Aún no has descargado ninguna copia en este dispositivo.'}
           </p>
+
+          {/* Device storage & offline diagnostics (11.3) */}
+          <div className="mt-4 rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-3.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-bold text-[var(--ink)]">Estado del dispositivo</h3>
+              {storageDiag?.canPersist && !storageDiag.persisted && (
+                <button
+                  type="button"
+                  disabled={persistingStorage}
+                  onClick={() => void handleRequestPersist()}
+                  className="inline-flex min-h-11 items-center rounded-full border border-[var(--ink)] bg-[var(--surface)] px-3.5 font-bold text-[var(--ink)] disabled:opacity-50"
+                >
+                  {persistingStorage ? 'Solicitando…' : 'Proteger almacenamiento'}
+                </button>
+              )}
+              {storageDiag?.persisted && (
+                <span className="rounded-full bg-[var(--strand-study)]/20 px-2.5 py-1 text-[11px] font-bold text-[var(--ink)]">
+                  Almacenamiento persistente activo
+                </span>
+              )}
+            </div>
+            <dl className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+              <div>
+                <dt className="text-[var(--muted)]">Eventos pendientes de subir</dt>
+                <dd className="font-bold tabular-nums">{INTEGER_FORMATTER.format(pendingSyncCount)}</dd>
+              </div>
+              <div>
+                <dt className="text-[var(--muted)]">Audios locales importados</dt>
+                <dd className="font-bold tabular-nums">
+                  {mediaInventory ? `${mediaInventory.count} (${formatBytes(mediaInventory.bytes)})` : '—'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[var(--muted)]">Última sincronización</dt>
+                <dd className="font-bold">
+                  {lastSyncedAt
+                    ? new Date(lastSyncedAt).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' })
+                    : 'Sin sincronizar aún'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[var(--muted)]">Espacio ocupado en el navegador</dt>
+                <dd className="font-bold tabular-nums">
+                  {storageDiag?.usageBytes !== undefined
+                    ? `${formatBytes(storageDiag.usageBytes)}${
+                        storageDiag.quotaBytes ? ` de ${formatBytes(storageDiag.quotaBytes)}` : ''
+                      }`
+                    : 'No informado por el navegador'}
+                </dd>
+              </div>
+            </dl>
+          </div>
 
           {backupNotice && (
             <div role="status" className="mt-3 rounded-2xl bg-[var(--warm)] p-3 text-xs">

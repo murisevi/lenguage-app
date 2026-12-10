@@ -4,6 +4,7 @@ import {
   BookOpen,
   CheckCircle2,
   Compass,
+  Download,
   Play,
   Sparkles,
   Volume2,
@@ -13,6 +14,7 @@ import { useAudioPlayback } from '../audio/speechEngine.ts';
 import { PlaybackSpeedControl } from '../components/PlaybackSpeedControl.tsx';
 import { TheoryCardView } from '../components/TheoryCardView.tsx';
 import { useLearner } from '../state/LearnerProvider.tsx';
+import { audioUrlsForUnit, checkOffline, downloadUrls } from '../state/offline.ts';
 
 type CourseTab = 'path' | 'reference';
 
@@ -20,6 +22,22 @@ export function CoursePage() {
   const { pack, projection, courseProgress } = useLearner();
   const audio = useAudioPlayback();
   const [tab, setTab] = useState<CourseTab>('path');
+  const [offlineState, setOfflineState] = useState<Record<string, 'loading' | 'ready' | 'error'>>({});
+
+  const cacheUnitOffline = async (unitId: string) => {
+    const urls = audioUrlsForUnit(pack, unitId);
+    setOfflineState((prev) => ({ ...prev, [unitId]: 'loading' }));
+    try {
+      await downloadUrls(urls);
+      const status = await checkOffline(urls);
+      setOfflineState((prev) => ({
+        ...prev,
+        [unitId]: status.missing === 0 ? 'ready' : 'error',
+      }));
+    } catch {
+      setOfflineState((prev) => ({ ...prev, [unitId]: 'error' }));
+    }
+  };
 
   const modules = [...(pack.course ?? [])].sort((a, b) => a.order - b.order);
   const next = courseProgress.nextRecommended;
@@ -258,9 +276,26 @@ export function CoursePage() {
                             <ArrowRight className="h-4 w-4 flex-none text-[var(--ink)]" />
                           </div>
                         </Link>
-                        <Link to="/course/vocabulary" search={{ unit: unit.id }}
-                          aria-label={`Ver vocabulario de la unidad ${unit.code}`}
-                          className="self-start px-2 py-2 text-sm font-bold underline">Ver vocabulario</Link>
+                        <div className="flex flex-wrap items-center gap-3">
+                          <Link to="/course/vocabulary" search={{ unit: unit.id }}
+                            aria-label={`Ver vocabulario de la unidad ${unit.code}`}
+                            className="inline-flex min-h-11 items-center px-2 text-sm font-bold underline">Ver vocabulario</Link>
+                          <button
+                            type="button"
+                            disabled={offlineState[unit.id] === 'loading'}
+                            onClick={() => void cacheUnitOffline(unit.id)}
+                            className="inline-flex min-h-11 items-center gap-1 rounded-full px-2.5 text-xs font-semibold text-[var(--muted)] hover:text-[var(--ink)] disabled:opacity-50"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            {offlineState[unit.id] === 'loading'
+                              ? 'Guardando audio…'
+                              : offlineState[unit.id] === 'ready'
+                                ? 'Disponible sin red'
+                                : offlineState[unit.id] === 'error'
+                                  ? 'Reintentar sin red'
+                                  : 'Guardar sin red'}
+                          </button>
+                        </div>
                       </li>
                     );
                   })}
