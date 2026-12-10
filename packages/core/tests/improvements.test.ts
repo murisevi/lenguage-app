@@ -601,3 +601,28 @@ describe('connected node inspector and confusables (8.1)', () => {
     expect(drill[1]!.options).toEqual(['da:kaffe', 'da:kage']);
   });
 });
+
+describe('comprehension checks and gist self-reports (9.2)', () => {
+  test('projects comprehension_check and gist_self_report per content', () => {
+    const state = project([
+      {
+        ...at('2026-12-10T09:00:00.000Z'),
+        kind: 'comprehension_check',
+        payload: { contentId: 'da-seed-02-bageren', questionId: 'q-bageren-1', correct: true, stage: 'audio_only' },
+      },
+      {
+        ...at('2026-12-10T09:01:00.000Z'),
+        kind: 'gist_self_report',
+        payload: { contentId: 'da-seed-02-bageren', understood: true, unaidedPct: 75 },
+      },
+    ]);
+    expect(state.comprehensionChecks.get('da-seed-02-bageren')).toEqual([
+      { questionId: 'q-bageren-1', correct: true, stage: 'audio_only', createdAt: '2026-12-10T09:00:00.000Z' },
+    ]);
+    expect(state.gistReports.get('da-seed-02-bageren')).toEqual({
+      understood: true,
+      unaidedPct: 75,
+      createdAt: '2026-12-10T09:01:00.000Z',
+    });
+  });
+});

@@ -67,6 +67,25 @@ test('advances to the next clip only when audio ends', async () => {
   expect(results).toEqual(['ended']);
 });
 
+test('pauseBetweenMs inserts a silent pause before advancing to the next clip (9.2)', async () => {
+  const starts: number[] = [];
+  const results: PlaybackResult[] = [];
+  playClips([{ url: '/a.mp3' }, { url: '/b.mp3' }], {
+    pauseBetweenMs: 40,
+    onStart: (index) => starts.push(index),
+    onFinish: (result) => results.push(result),
+  });
+  await Promise.resolve();
+  expect(starts).toEqual([0]);
+  TestAudio.instance.dispatchEvent(new Event('ended'));
+  await Promise.resolve();
+  expect(starts).toEqual([0]); // waiting during pause
+  await Bun.sleep(60);
+  expect(starts).toEqual([0, 1]);
+  TestAudio.instance.dispatchEvent(new Event('ended'));
+  expect(results).toEqual(['ended']);
+});
+
 test('a failed clip stops the sequence and reports one error', () => {
   const results: PlaybackResult[] = [];
   playClips([{ url: '/broken.mp3' }, { url: '/next.mp3' }], {

@@ -266,6 +266,8 @@ export function projectLearnerState(
   const feedbackBySubmission = new Map<string, WritingFeedback>();
   const customNodes: LearnerProjection['customNodes'] = new Map();
   const unitProgress: LearnerProjection['unitProgress'] = new Map();
+  const comprehensionChecks: LearnerProjection['comprehensionChecks'] = new Map();
+  const gistReports: LearnerProjection['gistReports'] = new Map();
 
   const offsetMinutes = options.timeZoneOffsetMinutes ?? now.getTimezoneOffset();
   const offsetMs = offsetMinutes * MS_PER_MINUTE;
@@ -674,6 +676,20 @@ export function projectLearnerState(
         break;
       }
 
+      case 'comprehension_check': {
+        const { contentId, questionId, correct, stage } = event.payload;
+        const list = comprehensionChecks.get(contentId) ?? [];
+        list.push({ questionId, correct, stage, createdAt: event.createdAt });
+        comprehensionChecks.set(contentId, list);
+        break;
+      }
+
+      case 'gist_self_report': {
+        const { contentId, understood, unaidedPct } = event.payload;
+        gistReports.set(contentId, { understood, unaidedPct, createdAt: event.createdAt });
+        break;
+      }
+
       case 'course_unit_completed': {
         const { unitId, durationMs, outcome, practiceScore, timing } = event.payload;
         completedUnitIds.add(unitId);
@@ -835,5 +851,7 @@ export function projectLearnerState(
     productionSubmissions: productionSubmissions.reverse(),
     customNodes,
     unitProgress,
+    comprehensionChecks,
+    gistReports,
   };
 }

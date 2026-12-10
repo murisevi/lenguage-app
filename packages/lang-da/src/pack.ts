@@ -34,6 +34,7 @@ function buildSeedContents(): ContentItem[] {
     estimatedMinutes: raw.estimatedMinutes,
     seedNodeIds: raw.seedNodeIds,
     reflectionPromptEs: raw.reflectionPromptEs,
+    gistQuestions: raw.gistQuestions,
     sentences: raw.sentences.map((s, idx) => ({
       id: `${raw.id}-s${idx + 1}`,
       idx,
@@ -41,6 +42,7 @@ function buildSeedContents(): ContentItem[] {
       translationEs: s.translationEs,
       audioUrl: danishA0AudioUrl(`${raw.id}-s${idx + 1}`),
       slowAudioUrl: danishA0AudioUrl(`${raw.id}-s${idx + 1}-careful`),
+      ...(s.reductionNoteEs ? { reductionNoteEs: s.reductionNoteEs } : {}),
       // Names keep no node: they are shown as names and left out of coverage.
       tokens: tokenizeDanishSentence(s.text).map((token) =>
         !token.nodeId && !token.isPunctuation && DANISH_SEED_PROPER_NAMES[token.surface] ? { ...token, isNonLexical: true } : token

@@ -14,12 +14,13 @@ import {
   Timer,
   Volume2,
 } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   computeContentCoverage,
   isLearnerDefinedNodeId,
   learnerDefinedNodeId,
   makeCardKey,
+  type ComprehensionStage,
   type ContentToken,
   type KnowledgeNode,
   type NodeId,
@@ -74,6 +75,17 @@ export function ReaderPage() {
   return <ReaderContent key={contentId} contentId={contentId} />;
 }
 
+function readSavedPosition(contentId: string, maxIdx: number): number {
+  if (typeof window === 'undefined' || maxIdx <= 0) return 0;
+  try {
+    const raw = window.localStorage.getItem(`klang.readerPosition.${contentId}`);
+    const parsed = raw ? Number.parseInt(raw, 10) : 0;
+    return Number.isFinite(parsed) && parsed >= 0 && parsed < maxIdx ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
 function ReaderContent({ contentId }: { contentId: string }) {
   const {
     pack,
@@ -94,7 +106,13 @@ function ReaderContent({ contentId }: { contentId: string }) {
     [allContents, contentId]
   );
 
-  const [activeIdx, setActiveIdx] = useState(0);
+  const [activeIdx, setActiveIdx] = useState(() =>
+    readSavedPosition(contentId, content?.sentences.length ?? 0)
+  );
+  const [pauseSeconds, setPauseSeconds] = useState<0 | 1 | 2 | 4>(0);
+  const [listenPasses, setListenPasses] = useState(0);
+  const [gistAnswers, setGistAnswers] = useState<Record<string, number>>({});
+  const [gistReported, setGistReported] = useState<number | null>(null);
   const [preferSlowRecording, setPreferSlowRecording] = useState(false);
   const [hideText, setHideText] = useState(false);
   const [revealedSentenceIds, setRevealedSentenceIds] = useState<Set<string>>(new Set());
@@ -132,6 +150,15 @@ function ReaderContent({ contentId }: { contentId: string }) {
   const recorder = useVoiceRecorder();
   const audio = useAudioPlayback();
   const recording = useMediaUrl(content?.audioMediaId);
+
+  useEffect(() => {
+    if (!content || typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(`klang.readerPosition.${content.id}`, String(activeIdx));
+    } catch {
+      // ignore storage quota / private mode failures
+    }
+  }, [content, activeIdx]);
 
   if (!content) {
     return (
@@ -175,7 +202,9 @@ function ReaderContent({ contentId }: { contentId: string }) {
       sentences.map((s) => contentSentenceClip(s, pack.bcp47SpeechTag, recording.url, preferSlowRecording)),
       {
         loop,
+        pauseBetweenMs: chainNext && !loop ? pauseSeconds * 1000 : 0,
         onStart: (offset) => setActiveIdx(idx + offset),
+        onEnd: chainNext ? () => setListenPasses((n) => n + 1) : undefined,
       }
     );
   };
@@ -485,6 +514,25 @@ function ReaderContent({ contentId }: { contentId: string }) {
 
         <PlaybackSpeedControl />
 
+        {!shadowingMode && content.sentences.length > 1 && (
+          <ChoiceChips
+            legend="Pausa entre frases"
+            variant="segmented"
+            value={String(pauseSeconds)}
+            disabled={micBusy}
+            options={[
+              { value: '0', label: '0 s' },
+              { value: '1', label: '1 s' },
+              { value: '2', label: '2 s' },
+              { value: '4', label: '4 s' },
+            ]}
+            onChange={(value) => {
+              const next = Number(value) as 0 | 1 | 2 | 4;
+              setPauseSeconds(next);
+            }}
+          />
+        )}
+
         {hasAlternativeRecording && (
           <ChoiceChips
             legend="Versión de audio"
@@ -764,11 +812,118 @@ function ReaderContent({ contentId }: { contentId: string }) {
                     {showTrans && sentence.translationEs && (
                       <p className="mt-2 text-sm text-[var(--muted)]">{sentence.translationEs}</p>
                     )}
+
+                    {!isSentenceHidden && sentence.reductionNoteEs && (
+                      <details className="mt-2 rounded-xl bg-[var(--warm)]/70 px-3 py-1.5 text-xs">
+                        <summary className="cursor-pointer font-bold text-[var(--ink)]">
+                          Cómo suena al hablar seguido
+                        </summary>
+                        <p className="mt-1 leading-relaxed text-[var(--ink)]/90">{sentence.reductionNoteEs}</p>
+                      </details>
+                    )}
                   </div>
                 </div>
               </div>
             );
           })}
+
+          {/* Whole-message comprehension check & unaided gist self-report (9.2) */}
+          {(content.gistQuestions && content.gistQuestions.length > 0) && (
+            <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
+              <h2 className="font-display text-lg font-extrabold">Comprueba el mensaje</h2>
+              <p className="mt-1 text-xs text-[var(--muted)]">
+                Intenta responder tras escuchar {hideText ? 'sin ver el texto' : 'el diálogo completo'}.
+              </p>
+              <div className="mt-3 flex flex-col gap-4">
+                {content.gistQuestions.map((q) => {
+                  const chosen = gistAnswers[q.id];
+                  const stage: ComprehensionStage = hideText
+                    ? listenPasses >= 2
+                      ? 'second_listen'
+                      : 'audio_only'
+                    : 'with_text';
+                  return (
+                    <div key={q.id} className="flex flex-col gap-2">
+                      <p className="text-sm font-bold">{q.promptEs}</p>
+                      <div className="flex flex-col gap-1.5">
+                        {q.options.map((opt, optIdx) => {
+                          const selected = chosen === optIdx;
+                          const isRight = optIdx === q.correctIndex;
+                          let style = 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink)]';
+                          if (chosen !== undefined) {
+                            if (isRight) style = 'border-[var(--strand-input)] bg-[var(--strand-input)]/15 text-[var(--ink)]';
+                            else if (selected) style = 'border-[var(--strand-output)] bg-[var(--strand-output)]/15 text-[var(--ink)]';
+                          }
+                          return (
+                            <button
+                              key={optIdx}
+                              type="button"
+                              disabled={chosen !== undefined}
+                              onClick={() => {
+                                setGistAnswers((prev) => ({ ...prev, [q.id]: optIdx }));
+                                void appendEvent({
+                                  kind: 'comprehension_check',
+                                  payload: {
+                                    contentId: content.id,
+                                    questionId: q.id,
+                                    correct: optIdx === q.correctIndex,
+                                    stage,
+                                  },
+                                });
+                              }}
+                              className={`min-h-11 rounded-2xl border-2 px-3.5 py-2 text-left text-xs font-semibold transition ${style}`}
+                            >
+                              {opt}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="mt-4 border-t border-[var(--border)] pt-3">
+                <p className="text-xs font-bold">¿Cuánto entendiste sin mirar el texto?</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {[
+                    { pct: 25, label: 'Poco (~25 %)', understood: false },
+                    { pct: 50, label: 'La idea (~50 %)', understood: false },
+                    { pct: 75, label: 'Casi todo (~75 %)', understood: true },
+                    { pct: 95, label: 'Todo (~95 %)', understood: true },
+                  ].map((choice) => (
+                    <button
+                      key={choice.pct}
+                      type="button"
+                      onClick={() => {
+                        setGistReported(choice.pct);
+                        void appendEvent({
+                          kind: 'gist_self_report',
+                          payload: {
+                            contentId: content.id,
+                            understood: choice.understood,
+                            unaidedPct: choice.pct,
+                          },
+                        });
+                      }}
+                      className={`inline-flex min-h-11 items-center rounded-full border px-3.5 text-xs font-bold transition ${
+                        gistReported === choice.pct
+                          ? 'border-[var(--ink)] bg-[var(--ink)] text-white'
+                          : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink)]'
+                      }`}
+                    >
+                      {choice.label}
+                    </button>
+                  ))}
+                </div>
+                {gistReported !== null && (
+                  <p role="status" className="mt-1.5 text-xs text-[var(--muted)]">
+                    Guardado ({gistReported} % sin texto).
+                  </p>
+                )}
+              </div>
+            </section>
+          )}
 
           {/* Complete & Credit Implicit Exposures */}
           <div className="flex flex-col gap-2 pt-2">

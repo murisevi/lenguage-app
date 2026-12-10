@@ -86,7 +86,16 @@ export interface ContentSentence {
   /** Sentence boundaries inside the content-level recording (imported audio). */
   startMs?: number;
   endMs?: number;
+  /** Short note on how spoken Danish reduces or links words in this sentence. */
+  reductionNoteEs?: string;
   tokens: ContentToken[];
+}
+
+export interface GistQuestion {
+  id: string;
+  promptEs: string;
+  options: string[];
+  correctIndex: number;
 }
 
 /** How the sentence boundaries of an imported recording were obtained. */
@@ -110,6 +119,8 @@ export interface ContentItem {
   seedNodeIds?: NodeId[];
   sentences: ContentSentence[];
   reflectionPromptEs?: string;
+  /** Whole-message comprehension questions that cannot be answered from a single isolated word. */
+  gistQuestions?: GistQuestion[];
   sourceUrl?: string;
   createdAt?: string;
   /** Last edit of an imported item; the newest copy wins when devices sync. */
@@ -584,6 +595,29 @@ export interface UnitProgressSavedEvent extends BaseLearningEvent {
   };
 }
 
+export type ComprehensionStage = 'audio_only' | 'second_listen' | 'with_text';
+
+/** Answer to a whole-message comprehension question of a text/dialogue. */
+export interface ComprehensionCheckEvent extends BaseLearningEvent {
+  kind: 'comprehension_check';
+  payload: {
+    contentId: ContentId;
+    questionId: string;
+    correct: boolean;
+    stage: ComprehensionStage;
+  };
+}
+
+/** Learner's quick estimate of how much of an audio text they understood unaided. */
+export interface GistSelfReportEvent extends BaseLearningEvent {
+  kind: 'gist_self_report';
+  payload: {
+    contentId: ContentId;
+    understood: boolean;
+    unaidedPct: number;
+  };
+}
+
 export type LearningEvent =
   | CardEnrolledEvent
   | RecallReviewEvent
@@ -604,7 +638,9 @@ export type LearningEvent =
   | SessionCompletedEvent
   | CourseUnitCompletedEvent
   | MissionAttemptEvent
-  | UnitProgressSavedEvent;
+  | UnitProgressSavedEvent
+  | ComprehensionCheckEvent
+  | GistSelfReportEvent;
 
 // ============================================================================
 // Learner Preferences & Projections
@@ -769,6 +805,10 @@ export interface LearnerProjection {
   customNodes: Map<NodeId, { display: string; glossEs: string }>;
   /** Units started and not finished since, with the latest saved position. */
   unitProgress: Map<string, UnitProgressView>;
+  /** Whole-message comprehension checks keyed by contentId (oldest first). */
+  comprehensionChecks: Map<ContentId, { questionId: string; correct: boolean; stage: ComprehensionStage; createdAt: string }[]>;
+  /** Latest self-reported unaided comprehension per contentId. */
+  gistReports: Map<ContentId, { understood: boolean; unaidedPct: number; createdAt: string }>;
 }
 
 export interface UnitProgressView {

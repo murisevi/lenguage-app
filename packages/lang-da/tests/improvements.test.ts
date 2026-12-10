@@ -110,3 +110,20 @@ describe('lang-da · node context and confusables (8.1)', () => {
     }
   });
 });
+
+describe('lang-da · seed dialogue comprehension and reduction notes (9.2)', () => {
+  test('every seed dialogue has at least one gist question and two spoken-reduction notes', () => {
+    const seedDialogues = danishPack.seedContents.filter((c) => c.sourceType === 'seed_dialogue');
+    expect(seedDialogues.length).toBeGreaterThanOrEqual(6);
+    for (const dialogue of seedDialogues) {
+      expect(dialogue.gistQuestions?.length ?? 0).toBeGreaterThanOrEqual(1);
+      for (const q of dialogue.gistQuestions ?? []) {
+        expect(q.options.length).toBeGreaterThanOrEqual(3);
+        expect(q.correctIndex).toBeGreaterThanOrEqual(0);
+        expect(q.correctIndex).toBeLessThan(q.options.length);
+      }
+      const reductions = dialogue.sentences.filter((s) => Boolean(s.reductionNoteEs?.trim()));
+      expect(reductions.length).toBeGreaterThanOrEqual(2);
+    }
+  });
+});

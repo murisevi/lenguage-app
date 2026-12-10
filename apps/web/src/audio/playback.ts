@@ -115,9 +115,11 @@ export function contentSentenceClip(
 
 export function playClips(
   clips: readonly AudioClip[],
-  { rate = 1, loop = false, voiceTimeoutMs = DEFAULT_VOICE_LOAD_TIMEOUT_MS, onStart, onFinish }: {
+  { rate = 1, loop = false, pauseBetweenMs = 0, voiceTimeoutMs = DEFAULT_VOICE_LOAD_TIMEOUT_MS, onStart, onFinish }: {
     rate?: number;
     loop?: boolean;
+    /** Optional silent pause inserted between consecutive clips (e.g. 0, 1000, 2000, 4000 ms). */
+    pauseBetweenMs?: number;
     voiceTimeoutMs?: number;
     onStart?: (index: number) => void;
     onFinish: (result: PlaybackResult) => void;
@@ -143,6 +145,17 @@ export function playClips(
     stopCurrent = undefined;
     releaseClip?.();
     onFinish(result);
+  }
+
+  function advance(nextIndex: number) {
+    if (stopCurrent !== stop) return;
+    if (pauseBetweenMs > 0 && nextIndex < clips.length) {
+      releaseClip?.();
+      const timer = setTimeout(() => play(nextIndex), pauseBetweenMs);
+      releaseClip = () => clearTimeout(timer);
+      return;
+    }
+    play(nextIndex);
   }
 
   function play(index: number) {
@@ -187,13 +200,13 @@ export function playClips(
       }
       if (clip.endMs !== undefined) {
         const checkEnd = () => {
-          if (!signal.aborted && audio.currentTime * 1000 >= clip.endMs!) play(index + 1);
+          if (!signal.aborted && audio.currentTime * 1000 >= clip.endMs!) advance(index + 1);
         };
         // timeupdate fires only a few times per second; the interval keeps the cut close to the boundary.
         audio.addEventListener('timeupdate', checkEnd, { signal });
         endTimer = setInterval(checkEnd, 40);
       }
-      audio.addEventListener('ended', () => play(index + 1), { signal, once: true });
+      audio.addEventListener('ended', () => advance(index + 1), { signal, once: true });
       audio.addEventListener('error', () => finish('error'), { signal, once: true });
       void audio.play().then(
         () => {
@@ -236,7 +249,7 @@ export function playClips(
       utterance.onerror = () => finish('error');
       utterance.onend = () => {
         releaseClip = undefined;
-        play(index + 1);
+        advance(index + 1);
       };
       synth.speak(utterance);
     };

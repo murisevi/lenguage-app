@@ -1572,7 +1572,8 @@ export interface RawSeedDialogue {
   estimatedMinutes: number;
   seedNodeIds: string[];
   reflectionPromptEs: string;
-  sentences: { text: string; translationEs: string }[];
+  gistQuestions: { id: string; promptEs: string; options: string[]; correctIndex: number }[];
+  sentences: { text: string; translationEs: string; reductionNoteEs?: string }[];
 }
 
 export const RAW_DANISH_A0_DIALOGUES: RawSeedDialogue[] = [
@@ -1584,13 +1585,25 @@ export const RAW_DANISH_A0_DIALOGUES: RawSeedDialogue[] = [
     estimatedMinutes: 3,
     seedNodeIds: ['da:hej', 'da:jeg', 'da:hedde', 'da:bo', 'da:komme', 'da:laere', 'da:dansk', 'da:lidt'],
     reflectionPromptEs: 'Preséntate en 2 frases en danés: cómo te llamas y dónde vives.',
+    gistQuestions: [
+      {
+        id: 'q-hej-1',
+        promptEs: '¿Cuál es la situación de Antonio según todo el diálogo?',
+        options: [
+          'Es de España, vive ahora en Copenhague y está empezando a aprender danés.',
+          'Es de Dinamarca y lleva años viviendo en España.',
+          'Está de vacaciones en Copenhague y ya habla danés con soltura.',
+        ],
+        correctIndex: 0,
+      },
+    ],
     sentences: [
-      { text: 'Hej! Jeg hedder Mikkel.', translationEs: '¡Hola! Me llamo Mikkel.' },
+      { text: 'Hej! Jeg hedder Mikkel.', translationEs: '¡Hola! Me llamo Mikkel.', reductionNoteEs: 'En habla rápida «jeg hedder» se enlaza casi como [jɑˈheðˀɐ], con «jeg» muy reducido.' },
       { text: 'Hej Mikkel! Jeg hedder Antonio.', translationEs: '¡Hola Mikkel! Me llamo Antonio.' },
       { text: 'Hvor kommer du fra?', translationEs: '¿De dónde vienes?' },
-      { text: 'Jeg kommer fra Spanien, men jeg bor i København nu.', translationEs: 'Vengo de España, pero ahora vivo en Copenhague.' },
+      { text: 'Jeg kommer fra Spanien, men jeg bor i København nu.', translationEs: 'Vengo de España, pero ahora vivo en Copenhague.', reductionNoteEs: '«kommer fra» suele perder la pausa entre palabras y suena [kʰʌmɐ fʁɑ].' },
       { text: 'Jeg lærer lidt dansk i dag.', translationEs: 'Hoy estoy aprendiendo un poco de danés.' },
-      { text: 'Det er godt! Det går nok.', translationEs: '¡Qué bien! Seguro que sale bien.' },
+      { text: 'Det er godt! Det går nok.', translationEs: '¡Qué bien! Seguro que sale bien.', reductionNoteEs: '«Det er» casi siempre se contrae en un solo golpe: [deː] o [dɛː].' },
     ],
   },
   {
@@ -1601,13 +1614,25 @@ export const RAW_DANISH_A0_DIALOGUES: RawSeedDialogue[] = [
     estimatedMinutes: 3,
     seedNodeIds: ['da:undskyld', 'da:tale', 'da:forstaa', 'da:ikke', 'da:kun', 'da:hvem', 'da:han'],
     reflectionPromptEs: 'Haz una pregunta en danés (con «Hvor…» o empezando por el verbo) y di algo que no haces o no entiendes usando «ikke».',
+    gistQuestions: [
+      {
+        id: 'q-sporg-1',
+        promptEs: '¿Qué combinación describe bien al interlocutor?',
+        options: [
+          'Habla solo un poco de danés, no vive en Nørrebro y al final admite que no entiende.',
+          'Vive en Nørrebro con Mikkel y entiende perfectamente todo lo que oye.',
+          'No habla nada de danés y busca la estación de Nørrebro.',
+        ],
+        correctIndex: 0,
+      },
+    ],
     sentences: [
-      { text: 'Undskyld, taler du dansk?', translationEs: 'Disculpa, ¿hablas danés?' },
+      { text: 'Undskyld, taler du dansk?', translationEs: 'Disculpa, ¿hablas danés?', reductionNoteEs: 'En «undskyld» la «d» inicial es muda: suena [ˈɔnˌsɡylˀ].' },
       { text: 'Ja, men jeg taler kun lidt dansk.', translationEs: 'Sí, pero hablo solo un poco de danés.' },
       { text: 'Hvor bor du nu?', translationEs: '¿Dónde vives ahora?' },
-      { text: 'Jeg bor ikke i Nørrebro. Jeg bor her i byen.', translationEs: 'No vivo en Nørrebro. Vivo aquí en la ciudad.' },
+      { text: 'Jeg bor ikke i Nørrebro. Jeg bor her i byen.', translationEs: 'No vivo en Nørrebro. Vivo aquí en la ciudad.', reductionNoteEs: '«ikke» en habla cotidiana suele reducirse a [ˈeɡə] o incluso [ˈeɡ].' },
       { text: 'Hvem er han?', translationEs: '¿Quién es él?' },
-      { text: 'Han hedder Mikkel, og han kommer fra Danmark.', translationEs: 'Se llama Mikkel y viene de Dinamarca.' },
+      { text: 'Han hedder Mikkel, og han kommer fra Danmark.', translationEs: 'Se llama Mikkel y viene de Dinamarca.', reductionNoteEs: 'La conjunción «og» se pronuncia sin «g», como una vocal abierta [ɔ].' },
       { text: 'Forstår du dansk? Nej, jeg forstår ikke.', translationEs: '¿Entiendes danés? No, no entiendo.' },
     ],
   },
@@ -1629,13 +1654,25 @@ export const RAW_DANISH_A0_DIALOGUES: RawSeedDialogue[] = [
       'da:kort',
     ],
     reflectionPromptEs: 'Pide un pan de centeno o un café en danés y pregunta si puedes pagar con tarjeta.',
+    gistQuestions: [
+      {
+        id: 'q-bageren-1',
+        promptEs: '¿Cómo se desarrolla la compra de Mikkel en la panadería?',
+        options: [
+          'Espera en una cola llena un sábado, pide pan y dos panecillos y confirma que puede pagar con tarjeta.',
+          'Llega cuando ya está cerrada y tiene que ir a otra tienda a sacar efectivo.',
+          'Solo compra café porque se han acabado los panecillos.',
+        ],
+        correctIndex: 0,
+      },
+    ],
     sentences: [
-      { text: 'Det er lørdag morgen.', translationEs: 'Es sábado por la mañana.' },
+      { text: 'Det er lørdag morgen.', translationEs: 'Es sábado por la mañana.', reductionNoteEs: '«Det er» suena unido [deː] y la «g» de «lørdag» se suaviza casi a vocal.' },
       { text: 'Mikkel går til bageren på hjørnet.', translationEs: 'Mikkel va a la panadería de la esquina.' },
       { text: 'Der er mange mennesker i køen.', translationEs: 'Hay mucha gente en la cola.' },
-      { text: 'Hej! Hvad skulle det være? spørger bageren.', translationEs: '¡Hola! ¿Qué desea? pregunta el panadero.' },
+      { text: 'Hej! Hvad skulle det være? spørger bageren.', translationEs: '¡Hola! ¿Qué desea? pregunta el panadero.', reductionNoteEs: '«Hvad skulle det være?» se dice de corrido como una sola fórmula: la «d» de «hvad» y la «t» de «det» no se pronuncian.' },
       { text: 'Et rugbrød og to rundstykker, tak.', translationEs: 'Un pan de centeno y dos panecillos, por favor.' },
-      { text: 'Ellers tak. Kan jeg betale med kort?', translationEs: 'Nada más, gracias. ¿Puedo pagar con tarjeta?' },
+      { text: 'Ellers tak. Kan jeg betale med kort?', translationEs: 'Nada más, gracias. ¿Puedo pagar con tarjeta?', reductionNoteEs: '«Kan jeg» se une muy rápido en [ˈkʰæjɑ] y «med» acaba en d blanda suave.' },
       { text: 'Ja, det kan du godt. God dag!', translationEs: 'Sí, claro que puede. ¡Buen día!' },
     ],
   },
@@ -1654,12 +1691,24 @@ export const RAW_DANISH_A0_DIALOGUES: RawSeedDialogue[] = [
       'da:mad',
     ],
     reflectionPromptEs: 'Escribe en danés qué pedirías en una cafetería y cuánto cuesta.',
+    gistQuestions: [
+      {
+        id: 'q-cafe-1',
+        promptEs: '¿Qué acaba pidiendo el cliente y cuánto paga en total?',
+        options: [
+          'Un café con leche y un trozo de pan por 52 coronas, pagado con tarjeta.',
+          'Solo un café con leche por 52 coronas porque rechaza la comida.',
+          'Dos cafés y un trozo de pan por 25 coronas en efectivo.',
+        ],
+        correctIndex: 0,
+      },
+    ],
     sentences: [
-      { text: 'Hej! Jeg vil gerne have en kaffe med mælk.', translationEs: '¡Hola! Querría un café con leche.' },
-      { text: 'Vil du have lidt mad til?', translationEs: '¿Quieres algo de comida para acompañar?' },
+      { text: 'Hej! Jeg vil gerne have en kaffe med mælk.', translationEs: '¡Hola! Querría un café con leche.', reductionNoteEs: '«Jeg vil gerne have» se comprime mucho al hablar: «have» suena corto [hæ] o [hɑ].' },
+      { text: 'Vil du have lidt mad til?', translationEs: '¿Quieres algo de comida para acompañar?', reductionNoteEs: '«Vil du have» suele enlazarse casi como [ve du hæ].' },
       { text: 'Ja tak, et stykke brød.', translationEs: 'Sí por favor, un trozo de pan.' },
       { text: 'Hvad koster det?', translationEs: '¿Cuánto cuesta?' },
-      { text: 'Det koster tooghalvtreds kroner.', translationEs: 'Cuesta cincuenta y dos coronas.' },
+      { text: 'Det koster tooghalvtreds kroner.', translationEs: 'Cuesta cincuenta y dos coronas.', reductionNoteEs: 'En «tooghalvtreds» la «og» central se reduce a una breve vocal de enlace entre «to» y «halvtreds».' },
       { text: 'Jeg betaler med kort. Tak!', translationEs: 'Pago con tarjeta. ¡Gracias!' },
     ],
   },
@@ -1671,11 +1720,23 @@ export const RAW_DANISH_A0_DIALOGUES: RawSeedDialogue[] = [
     estimatedMinutes: 3,
     seedNodeIds: ['da:metro', 'da:tog', 'da:minut', 'da:by', 'da:nu', 'da:her'],
     reflectionPromptEs: 'Di en danés adónde vas hoy en metro o tren y en cuántos minutos llega.',
+    gistQuestions: [
+      {
+        id: 'q-metro-1',
+        promptEs: '¿Cómo es el trayecto hacia Nørreport hoy?',
+        options: [
+          'El tren llega en dos minutos, va lleno de gente, pero el hablante lo ve bien.',
+          'El tren lleva mucho retraso y está casi vacío.',
+          'El metro no llega hasta Nørreport y tiene que ir andando.',
+        ],
+        correctIndex: 0,
+      },
+    ],
     sentences: [
       { text: 'Her er metroen i byen.', translationEs: 'Aquí está el metro en la ciudad.' },
-      { text: 'Jeg skal til Nørreport nu.', translationEs: 'Tengo que ir a Nørreport ahora.' },
+      { text: 'Jeg skal til Nørreport nu.', translationEs: 'Tengo que ir a Nørreport ahora.', reductionNoteEs: '«Jeg skal til» se pronuncia muy junto: la «l» de «skal» se funde y suena casi [jɑ sɡæ tˢe].' },
       { text: 'Toget kommer om to minutter.', translationEs: 'El tren llega en dos minutos.' },
-      { text: 'Der er mange mennesker i toget i dag.', translationEs: 'Hay mucha gente en el tren hoy.' },
+      { text: 'Der er mange mennesker i toget i dag.', translationEs: 'Hay mucha gente en el tren hoy.', reductionNoteEs: '«Der er» se reduce a una sola sílaba larga [dɑː], muy frecuente en descripciones.' },
       { text: 'Men toget er godt, og det går nok.', translationEs: 'Pero el tren está bien y seguro que sale bien.' },
     ],
   },
@@ -1687,10 +1748,22 @@ export const RAW_DANISH_A0_DIALOGUES: RawSeedDialogue[] = [
     estimatedMinutes: 4,
     seedNodeIds: ['da:cykel', 'da:regn', 'da:vejr', 'da:regnvejr', 'da:ofte', 'da:mwe:i_dag'],
     reflectionPromptEs: 'Escribe una frase empezando por «I dag…» recordando poner el verbo en 2.ª posición (regla V2).',
+    gistQuestions: [
+      {
+        id: 'q-cykel-1',
+        promptEs: '¿Qué hacen las personas de la escena pese al mal tiempo?',
+        options: [
+          'Aunque llueve, el narrador y mucha gente van en bici, mientras ella pasea con el perro.',
+          'Nadie sale en bici por la lluvia y todos se quedan en casa.',
+          'Hace sol por la mañana y ella va en bici con el perro.',
+        ],
+        correctIndex: 0,
+      },
+    ],
     sentences: [
-      { text: 'I dag er vejret ikke godt.', translationEs: 'Hoy el tiempo no es bueno.' },
+      { text: 'I dag er vejret ikke godt.', translationEs: 'Hoy el tiempo no es bueno.', reductionNoteEs: '«I dag er» enlaza la «g» suave de «dag» directamente con «er».' },
       { text: 'Her regner det ofte om morgenen.', translationEs: 'Aquí llueve a menudo por la mañana.' },
-      { text: 'I dag cykler jeg i regnvejr.', translationEs: 'Hoy voy en bici bajo la lluvia.' },
+      { text: 'I dag cykler jeg i regnvejr.', translationEs: 'Hoy voy en bici bajo la lluvia.', reductionNoteEs: 'En «cykler jeg» la «r» final se suaviza a vocal y se pega a «jeg» [ˈsyɡlɐ jɑ].' },
       { text: 'Mange mennesker cykler i byen, men hun går med hunden.', translationEs: 'Mucha gente va en bici por la ciudad, pero ella camina con el perro.' },
       { text: 'Det er et godt land, og det går nok.', translationEs: 'Es un buen país y seguro que sale bien.' },
     ],

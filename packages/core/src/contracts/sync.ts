@@ -251,6 +251,23 @@ export const LearningEventSchema = z.discriminatedUnion('kind', [
       durationMs: z.number().nonnegative().optional(),
     }),
   }),
+  BaseEventSchema.extend({
+    kind: z.literal('comprehension_check'),
+    payload: z.object({
+      contentId: z.string().min(1).max(120),
+      questionId: z.string().min(1).max(120),
+      correct: z.boolean(),
+      stage: z.enum(['audio_only', 'second_listen', 'with_text']),
+    }),
+  }),
+  BaseEventSchema.extend({
+    kind: z.literal('gist_self_report'),
+    payload: z.object({
+      contentId: z.string().min(1).max(120),
+      understood: z.boolean(),
+      unaidedPct: z.number().min(0).max(100),
+    }),
+  }),
 ]);
 
 export const SyncPushRequestSchema = z.object({
@@ -299,7 +316,15 @@ const ContentSentenceSchema = z.object({
   slowAudioUrl: z.string().optional(),
   startMs: z.number().nonnegative().optional(),
   endMs: z.number().nonnegative().optional(),
+  reductionNoteEs: z.string().max(400).optional(),
   tokens: z.array(ContentTokenSchema),
+});
+
+const GistQuestionSchema = z.object({
+  id: z.string().min(1).max(120),
+  promptEs: z.string().min(1).max(400),
+  options: z.array(z.string().min(1).max(240)).min(2).max(6),
+  correctIndex: z.number().int().nonnegative(),
 });
 
 export const ContentItemSchema = z.object({
@@ -313,6 +338,7 @@ export const ContentItemSchema = z.object({
   seedNodeIds: z.array(z.string()).optional(),
   sentences: z.array(ContentSentenceSchema).max(5000),
   reflectionPromptEs: z.string().optional(),
+  gistQuestions: z.array(GistQuestionSchema).max(20).optional(),
   sourceUrl: z.string().max(2000).optional(),
   createdAt: z.string().optional(),
   updatedAt: z.string().optional(),
