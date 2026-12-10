@@ -19,8 +19,12 @@ def main():
     output = Path("apps/web/public")
     ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
     model = TTS(model="supertonic-3", intra_op_num_threads=4)
-    voice = model.get_voice_style("F1")
+    voices = {}
     for clip in clips:
+        voice_id = clip.get("voice", "F1")
+        if voice_id not in voices:
+            voices[voice_id] = model.get_voice_style(voice_id)
+        voice = voices[voice_id]
         target = output / clip["url"].lstrip("/")
         if target.is_file() and not args.force:
             continue

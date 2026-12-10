@@ -2,6 +2,10 @@ Audio danés de Klang
 
 Diálogos A0 (ritmo normal y cuidado), vocabulario, números y componentes de horas y precios
 Voz sintética F1 de Supertonic 3 de Supertone (BigScience Open RAIL-M).
+
+Misión «En la panadería» (carpeta missions)
+Voces sintéticas F1 y M1 (práctica) y F2 y M2 (pruebas) de Supertonic 3 de Supertone (BigScience Open RAIL-M).
+Pendiente de revisión por un hablante nativo.
 https://huggingface.co/Supertone/supertonic-3
 
 Par hun / hund

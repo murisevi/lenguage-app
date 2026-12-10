@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { danishPack } from '../src/index.ts';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { danishPack, danishSpokenText } from '../src/index.ts';
 
 describe('lang-da · official milestones (1.4)', () => {
   test('PD1 states A1 for the written part and A2+ for the oral part, with its source', () => {
@@ -17,5 +19,53 @@ describe('lang-da · official milestones (1.4)', () => {
       expect(milestone.reviewedOn).toMatch(/^\d{4}-\d{2}-\d{2}$/);
       expect(milestone.canDoEs?.length).toBeGreaterThan(0);
     }
+  });
+});
+
+describe('lang-da · bakery mission (2.2)', () => {
+  const mission = danishPack.missions![0]!;
+  const byId = new Map(mission.variants.map((v) => [v.id, v]));
+  const voicesOf = (ids: string[]) => new Set(ids.flatMap((id) => byId.get(id)!.lines.map((line) => line.voiceId ?? byId.get(id)!.voiceId)));
+
+  test('has baseline, practice and two later checks, with six check conversations', () => {
+    expect(mission.schedule.practice.length).toBeGreaterThanOrEqual(4);
+    expect(mission.schedule.baseline.length + mission.schedule.day7.length + mission.schedule.day14.length).toBe(6);
+    for (const id of Object.values(mission.schedule).flat()) expect(byId.has(id)).toBe(true);
+  });
+
+  test('check voices and conversations never appear in practice', () => {
+    const checks = [...mission.schedule.baseline, ...mission.schedule.day7, ...mission.schedule.day14];
+    for (const id of checks) expect(mission.schedule.practice).not.toContain(id);
+    const practiceVoices = voicesOf(mission.schedule.practice);
+    for (const voice of voicesOf([...mission.schedule.day7, ...mission.schedule.day14])) {
+      expect(practiceVoices.has(voice)).toBe(false);
+    }
+  });
+
+  test('every line has a translation and an existing MP3, and every answer is one of its options', () => {
+    for (const variant of mission.variants) {
+      for (const line of variant.lines) {
+        expect(line.translationEs.length).toBeGreaterThan(0);
+        expect(existsSync(resolve(import.meta.dir, '../../../apps/web/public', line.audioUrl!.slice(1)))).toBe(true);
+      }
+      for (const question of variant.questions) {
+        expect(question.options[question.correctIndex]).toBeDefined();
+      }
+    }
+  });
+
+  test('price answers match the final price said by the clerk', () => {
+    for (const variant of mission.variants) {
+      const prices = variant.lines.filter((line) => line.speaker === 'clerk').flatMap((line) => line.text.match(/\d+/g) ?? []);
+      const finalPrice = prices.at(-1);
+      for (const question of variant.questions.filter((q) => q.id === 'price')) {
+        expect(question.options[question.correctIndex]).toBe(`${finalPrice} coronas`);
+      }
+    }
+  });
+
+  test('figures are spoken as Danish number words', () => {
+    expect(danishSpokenText('Det bliver 37 kroner.')).toBe('Det bliver syvogtredive kroner.');
+    expect(danishSpokenText('Der er 1 tilbage.')).toBe('Der er én tilbage.');
   });
 });

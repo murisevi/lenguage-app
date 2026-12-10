@@ -9,6 +9,7 @@ import { AppShell } from './components/Layout.tsx';
 import { CoursePage } from './pages/CoursePage.tsx';
 import { EarPage } from './pages/EarPage.tsx';
 import { LibraryPage } from './pages/LibraryPage.tsx';
+import { MissionPage } from './pages/MissionPage.tsx';
 import { ProgressPage } from './pages/ProgressPage.tsx';
 import { ReaderPage } from './pages/ReaderPage.tsx';
 import { PendingReviewPage, SessionPage } from './pages/SessionPage.tsx';
@@ -100,6 +101,12 @@ const earRoute = createRoute({
   component: EarPage,
 });
 
+const missionRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/mission/$missionId',
+  component: MissionPage,
+});
+
 const sessionRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/session',
@@ -125,6 +132,7 @@ const routeTree = rootRoute.addChildren([
   libraryRoute,
   readerRoute,
   earRoute,
+  missionRoute,
   sessionRoute,
   progressRoute,
 ]);

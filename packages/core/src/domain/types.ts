@@ -271,6 +271,8 @@ export interface MissionLine {
   text: string;
   translationEs: string;
   audioUrl?: string;
+  /** Voice of this line; defaults to the voice of the variant. */
+  voiceId?: string;
 }
 
 export interface MissionQuestion {

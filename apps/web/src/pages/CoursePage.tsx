@@ -117,6 +117,19 @@ export function CoursePage() {
         </section>
       )}
 
+      {(pack.missions ?? []).map((mission) => (
+        <Link
+          key={mission.id}
+          to="/mission/$missionId"
+          params={{ missionId: mission.id }}
+          className="flex flex-col gap-1 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 hover:border-[var(--ink)]"
+        >
+          <span className="text-xs font-bold text-[var(--muted)]">Misión de una semana · escucha</span>
+          <span className="font-display text-lg font-extrabold">{mission.titleEs}</span>
+          <span className="text-xs text-[var(--muted)]">{mission.goalEs}</span>
+        </Link>
+      ))}
+
       {/* Tab Switcher: Path vs Quick Reference */}
       <div className="grid max-w-lg grid-cols-3 gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] p-1">
         <button
