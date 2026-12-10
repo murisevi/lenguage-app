@@ -283,3 +283,52 @@ describe('unit progress across devices (3.1)', () => {
     expect(state.unitProgress.get('u1')?.otherDraft).toBeUndefined();
   });
 });
+
+describe('one main action on Hoy (3.2)', () => {
+  const unit = (id: string, order: number) => ({
+    id, moduleId: 'm1', order, code: `1.${order}`, titleEs: `Unidad ${id}`, subtitleEs: '', objectiveEs: `Objetivo ${id}`, cefrBand: 'A0',
+    kind: 'lesson', estimatedMinutes: 15, keyNodeIds: [], theoryCards: [], practiceItems: [],
+  });
+  const pack = {
+    course: [{ id: 'm1', order: 1, code: 'M1', titleEs: 'M', subtitleEs: '', cefrBand: 'A0', units: [unit('u1', 1), unit('u2', 2)] }],
+    missions: [],
+  } as unknown as LanguagePack;
+  const halfway: LearningEvent = {
+    ...at('2026-12-09T20:00:00Z', 'pc-1'),
+    kind: 'unit_progress_saved',
+    payload: { unitId: 'u1', stepId: 'dialogue', practiceIdx: 3, activeMs: 9 * 60_000 },
+  };
+
+  test('a unit left halfway yesterday comes first, with the minutes left and why', async () => {
+    const { recommendTodayAction } = await import('../src/index.ts');
+    const events = [halfway];
+    const plan = recommendTodayAction({ pack, projection: project(events), events, now: NOW, availableMinutes: 10, context: 'listen', dueCount: 4, sessionMinutes: 18, timeZoneOffsetMinutes: 0 });
+    expect(plan.primary).toMatchObject({ kind: 'resume_unit', titleEs: 'Retoma «Unidad u1»', minutes: 6, params: { unitId: 'u1' } });
+    expect(plan.primary.reasonEs).toContain('ayer');
+    expect(plan.primary.reasonEs).toContain('Diálogo');
+    expect(plan.budget).toEqual({ course: 6, review: 1, other: 3, total: 10 });
+  });
+
+  test('a large review backlog goes first', async () => {
+    const { recommendTodayAction } = await import('../src/index.ts');
+    const events = [halfway];
+    const plan = recommendTodayAction({ pack, projection: project(events), events, now: NOW, availableMinutes: 20, context: 'listen', dueCount: 40, sessionMinutes: 18, timeZoneOffsetMinutes: 0 });
+    expect(plan.primary.kind).toBe('review');
+    expect(plan.secondary[0]?.kind).toBe('resume_unit');
+  });
+
+  test('without a unit in progress the next unit is proposed; with two minutes, the rescue', async () => {
+    const { recommendTodayAction } = await import('../src/index.ts');
+    const fresh = recommendTodayAction({ pack, projection: project([]), events: [], now: NOW, availableMinutes: 20, context: 'listen', dueCount: 0, sessionMinutes: 18 });
+    expect(fresh.primary).toMatchObject({ kind: 'next_unit', params: { unitId: 'u1' } });
+    const rushed = recommendTodayAction({ pack, projection: project([]), events: [], now: NOW, availableMinutes: 2, context: 'listen', dueCount: 3, sessionMinutes: 18 });
+    expect(rushed.primary.kind).toBe('rescue');
+  });
+
+  test('text-only mode never proposes a listening mission', async () => {
+    const { recommendTodayAction } = await import('../src/index.ts');
+    const withMission = { ...pack, missions: [{ id: 'm', titleEs: 'Panadería', situationEs: '', goalEs: '', voices: [], variants: [], schedule: { baseline: [], practice: [], day7: [], day14: [] } }] } as unknown as LanguagePack;
+    const plan = recommendTodayAction({ pack: withMission, projection: project([]), events: [], now: NOW, availableMinutes: 20, context: 'text_only', dueCount: 0, sessionMinutes: 18 });
+    expect([plan.primary, ...plan.secondary].some((action) => action.kind === 'mission' || action.kind === 'mission_check')).toBe(false);
+  });
+});

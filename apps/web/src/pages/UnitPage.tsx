@@ -90,6 +90,9 @@ function shuffledIndices(count: number, seedStr: string): number[] {
 
 export function UnitPage() {
   const { unitId } = useParams({ from: '/course/$unitId' });
+  const { historyLoaded } = useLearner();
+  // Wait for the history so a position saved on another device is restored.
+  if (!historyLoaded) return <p className="py-10 text-center text-sm text-[var(--muted)]">Cargando…</p>;
   return <UnitRunner key={unitId} unitId={unitId} />;
 }
 

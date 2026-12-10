@@ -1,12 +1,10 @@
 import { Link } from '@tanstack/react-router';
 import {
   AlertTriangle,
-  ArrowRight,
   BookOpen,
   CheckCircle2,
   Cloud,
   CloudOff,
-  Compass,
   Flame,
   Play,
   Plus,
@@ -14,10 +12,13 @@ import {
   RotateCw,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { recommendTodayAction, type StudyContext } from '@lenguage/core';
 import { ChoiceChips } from '../components/ChoiceChips.tsx';
 import { StrandHouses } from '../components/StrandHouses.tsx';
+import { TodayActionCard } from '../components/TodayActionCard.tsx';
 import { WeeklyGoalCard } from '../components/WeeklyGoalCard.tsx';
+import { readAvailableMinutes, readStudyContext, saveAvailableMinutes, saveStudyContext } from '../state/studyContext.ts';
 import { useLearner } from '../state/LearnerProvider.tsx';
 import type { SyncState } from '../sync/syncEngine.ts';
 
@@ -110,7 +111,28 @@ export function TodayPage() {
     pendingSyncCount,
     triggerSync,
     appendEvent,
+    events,
+    rescuePlan,
   } = useLearner();
+
+  const [studyContext, setStudyContext] = useState<StudyContext>(() => readStudyContext());
+  const dailyMinutes = projection.preferences.dailyMinutes;
+  const [availableMinutes, setAvailableMinutes] = useState(() => readAvailableMinutes(projection.todayKey) ?? dailyMinutes);
+  const minuteOptions = useMemo(() => [...new Set([2, 5, 10, dailyMinutes])].sort((a, b) => a - b), [dailyMinutes]);
+  const todayPlan = useMemo(
+    () =>
+      recommendTodayAction({
+        pack,
+        projection,
+        events,
+        now,
+        availableMinutes,
+        context: studyContext,
+        dueCount: rescuePlan.dueCount,
+        sessionMinutes: sessionPlan.totalMinutes,
+      }),
+    [pack, projection, events, now, availableMinutes, studyContext, rescuePlan.dueCount, sessionPlan.totalMinutes]
+  );
 
   const [extModalOpen, setExtModalOpen] = useState(false);
   const [extMinutesDraft, setExtMinutesDraft] = useState('15');
@@ -259,52 +281,20 @@ export function TodayPage() {
 
       <WeeklyGoalCard projection={projection} />
 
-      {/* Guided Course Next Step Banner */}
-      {courseProgress.nextRecommended && (
-        <section
-          aria-labelledby="today-course-next"
-          className="flex flex-col gap-3 rounded-[28px] border-2 border-[var(--ink)] bg-[var(--warm)] p-5"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--ink)] px-3 py-1 text-xs font-bold text-white">
-              <Compass className="h-3.5 w-3.5" />
-              Siguiente paso del curso · {courseProgress.nextRecommended.module.code} ·{' '}
-              {courseProgress.nextRecommended.unit.code}
-            </span>
-            <span className="text-xs font-bold text-[var(--ink)]/75 tabular-nums">
-              {courseProgress.completed}/{courseProgress.total} unidades · ~
-              {courseProgress.nextRecommended.unit.estimatedMinutes} min
-            </span>
-          </div>
-
-          <div className="flex flex-col gap-1">
-            <h2 id="today-course-next" className="font-display text-2xl font-extrabold tracking-tight">
-              {courseProgress.nextRecommended.unit.titleEs}
-            </h2>
-            <p className="text-sm text-[var(--ink)]/85">
-              {courseProgress.nextRecommended.unit.objectiveEs}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
-            <Link
-              to="/course/$unitId"
-              params={{ unitId: courseProgress.nextRecommended.unit.id }}
-              className="inline-flex h-12 items-center gap-2 rounded-full bg-[var(--ink)] px-5 text-sm font-bold text-white transition hover:opacity-90"
-            >
-              <Play className="h-4 w-4 fill-current" />
-              Empezar unidad {courseProgress.nextRecommended.unit.code}
-            </Link>
-            <Link
-              to="/course"
-              className="inline-flex h-12 items-center gap-1.5 rounded-full border border-[var(--ink)]/30 bg-[var(--surface)] px-4 text-xs font-bold text-[var(--ink)] transition hover:border-[var(--ink)]"
-            >
-              Ver toda la ruta
-              <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
-          </div>
-        </section>
-      )}
+      <TodayActionCard
+        plan={todayPlan}
+        context={studyContext}
+        onContextChange={(value) => {
+          setStudyContext(value);
+          saveStudyContext(value);
+        }}
+        availableMinutes={availableMinutes}
+        minuteOptions={minuteOptions}
+        onMinutesChange={(value) => {
+          setAvailableMinutes(value);
+          saveAvailableMinutes(projection.todayKey, value);
+        }}
+      />
 
       {/* Main Grid: Session Card + Street Houses */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2 lg:items-start">
