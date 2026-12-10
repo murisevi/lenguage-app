@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { HabitSettings } from '../components/HabitSettings.tsx';
-import { toLocalDayKey } from '@lenguage/core';
+import { simulateRetentionLoad, toLocalDayKey } from '@lenguage/core';
 import { FeedbackCard } from '../components/WritingPractice.tsx';
 import {
   describeBackup,
@@ -63,6 +63,10 @@ const EVENT_KIND_LABEL: Record<string, string> = {
   preferences_updated: 'Ajustes de estudio',
   session_completed: 'Sesión completada',
   course_unit_completed: 'Unidad del curso',
+  mission_attempt: 'Misión práctica',
+  unit_progress_saved: 'Avance de unidad',
+  production_rewrite: 'Reescritura',
+  card_suspended: 'Tarjeta suspendida',
 };
 
 function parseSpanishNumber(raw: string): number {
@@ -153,6 +157,30 @@ export function ProgressPage() {
     preferences.maxNewPerDay,
     preferences.desiredRetentionReceptive,
     preferences.desiredRetentionProductive,
+  ]);
+
+  const retentionPreview = useMemo(() => {
+    const parsedRec = parseSpanishNumber(retentionReceptiveDraft);
+    const parsedProd = parseSpanishNumber(retentionProductiveDraft);
+    const avgPct =
+      Number.isFinite(parsedRec) && Number.isFinite(parsedProd)
+        ? clamp((parsedRec + parsedProd) / 2, 70, 97)
+        : Math.round(((preferences.desiredRetentionReceptive + preferences.desiredRetentionProductive) / 2) * 100);
+    const avg = Math.round(avgPct) / 100;
+    const currentAvg = (preferences.desiredRetentionReceptive + preferences.desiredRetentionProductive) / 2;
+    return {
+      pct: Math.round(avgPct),
+      proposedMinPerDay: simulateRetentionLoad(projection, avg, 30, { now, pack }),
+      currentMinPerDay: simulateRetentionLoad(projection, currentAvg, 30, { now, pack }),
+    };
+  }, [
+    retentionReceptiveDraft,
+    retentionProductiveDraft,
+    preferences.desiredRetentionReceptive,
+    preferences.desiredRetentionProductive,
+    projection,
+    now,
+    pack,
   ]);
 
   const settingsDirty =
@@ -751,6 +779,16 @@ export function ProgressPage() {
                 className="w-20 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-right font-bold tabular-nums"
               />
             </label>
+
+            {projection.cards.size > 0 && (
+              <p className="py-2 text-xs text-[var(--muted)]">
+                Carga estimada con retención media del {retentionPreview.pct} %:{' '}
+                <strong className="text-[var(--ink)]">
+                  ~{HOURS_FORMATTER.format(retentionPreview.proposedMinPerDay)} min/día
+                </strong>{' '}
+                (actual: ~{HOURS_FORMATTER.format(retentionPreview.currentMinPerDay)} min/día durante los próximos 30 días).
+              </p>
+            )}
 
             <div className="pt-3">
               {settingsError && (

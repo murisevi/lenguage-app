@@ -224,7 +224,7 @@ export function getNextReviewForecast(
   let earliestMs = Infinity;
   const countByDay = new Map<string, number>();
   for (const card of projection.cards.values()) {
-    if (projection.nodes.get(card.nodeId)?.explicitKnownOverride || !canReview(card.nodeId)) continue;
+    if (card.suspended || projection.nodes.get(card.nodeId)?.explicitKnownOverride || !canReview(card.nodeId)) continue;
     const dueMs = Date.parse(card.dueAt);
     if (!(dueMs > nowMs)) continue;
     earliestMs = Math.min(earliestMs, dueMs);
@@ -248,8 +248,8 @@ export function getDueCardsSorted(
 
   const due: { card: SrsCardState; r: number; dueMs: number }[] = [];
   for (const card of projection.cards.values()) {
-    // Nodes explicitly marked known by the learner are excluded from review until unmarked.
-    if (projection.nodes.get(card.nodeId)?.explicitKnownOverride) continue;
+    // Nodes explicitly marked known by the learner, and suspended cards, are excluded from review.
+    if (card.suspended || projection.nodes.get(card.nodeId)?.explicitKnownOverride) continue;
     const dueMs = Date.parse(card.dueAt);
     if (dueMs <= nowMs) {
       let r = 0;

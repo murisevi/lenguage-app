@@ -82,6 +82,15 @@ export const LearningEventSchema = z.discriminatedUnion('kind', [
       replays: z.number().int().nonnegative(),
       contentId: z.string().optional(),
       sentenceId: z.string().optional(),
+      hinted: z.boolean().optional(),
+    }),
+  }),
+  BaseEventSchema.extend({
+    kind: z.literal('card_suspended'),
+    payload: z.object({
+      nodeId: z.string().min(1),
+      skill: SrsSkillSchema,
+      suspended: z.boolean(),
     }),
   }),
   BaseEventSchema.extend({

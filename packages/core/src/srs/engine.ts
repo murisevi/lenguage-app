@@ -89,7 +89,7 @@ export function createSchedulerForSkill(skill: SrsSkill, prefs: LearnerPreferenc
   );
 }
 
-function toFsrsCard(state: SrsCardState): Card {
+export function toFsrsCard(state: SrsCardState): Card {
   return {
     due: new Date(state.dueAt),
     stability: state.stability,
@@ -261,6 +261,7 @@ export function projectLearnerState(
     fluency: 0,
   };
   const productionSubmissions: LearnerProjection['productionSubmissions'] = [];
+  const suspendedByKey = new Map<CardKey, boolean>();
   const rewritesBySubmission = new Map<string, ProductionSubmissionView['rewrites']>();
   const feedbackBySubmission = new Map<string, WritingFeedback>();
   const customNodes: LearnerProjection['customNodes'] = new Map();
@@ -370,7 +371,7 @@ export function projectLearnerState(
       }
 
       case 'recall_review': {
-        const { nodeId, skill, passed, latencyMs } = event.payload;
+        const { nodeId, skill, passed, latencyMs, hinted } = event.payload;
         const key = makeCardKey(nodeId, skill);
         getOrCreateNodeProgress(nodes, nodeId);
 
@@ -378,8 +379,8 @@ export function projectLearnerState(
         const existing = cards.get(key) ?? createInitialCardState(nodeId, skill, eventDate);
         const existingTimes = cardTimes.get(key);
         const scheduler = getScheduler(skill);
-        // Clean binary Pass/Fail grading (Again vs Good) for optimal FSRS calibration
-        const rating = passed ? Rating.Good : Rating.Again;
+        // Binary Pass/Fail grading (Again vs Good); a pass after a hint counts as Hard.
+        const rating = passed ? (hinted ? Rating.Hard : Rating.Good) : Rating.Again;
         const nextResult = scheduler.next(toFsrsCard(existing), eventDate, rating);
         const updated = fromFsrsCard(nodeId, skill, nextResult.card, existing);
         setCardWithTimes(
@@ -500,6 +501,12 @@ export function projectLearnerState(
             }
           }
         }
+        break;
+      }
+
+      case 'card_suspended': {
+        const { nodeId, skill, suspended } = event.payload;
+        suspendedByKey.set(makeCardKey(nodeId, skill), suspended);
         break;
       }
 
@@ -700,6 +707,11 @@ export function projectLearnerState(
         break;
       }
     }
+  }
+
+  for (const [key, suspended] of suspendedByKey) {
+    const card = cards.get(key);
+    if (card && suspended) cards.set(key, { ...card, suspended: true });
   }
 
   for (const submission of productionSubmissions) {

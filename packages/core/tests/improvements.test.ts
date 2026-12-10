@@ -437,3 +437,77 @@ describe('writing: rewrite from memory and deferred sentence (6.1)', () => {
     expect(matchesCorrection('I dag jeg cykler.', 'I dag cykler jeg.')).toBe(false);
   });
 });
+
+describe('review that explains itself (7.1)', () => {
+  const review = (createdAt: string, passed: boolean, extra: Record<string, unknown> = {}) => ({
+    ...at(createdAt),
+    kind: 'recall_review' as const,
+    payload: { nodeId: 'da:hej', skill: 'listening_meaning' as const, passed, latencyMs: 3000, replays: 0, ...extra },
+  });
+
+  test('a pass after a hint is graded Hard: a shorter interval than a clean pass', () => {
+    const clean = project([review('2026-12-01T10:00:00.000Z', true), review('2026-12-03T10:00:00.000Z', true)]);
+    const hinted = project([review('2026-12-01T10:00:00.000Z', true), review('2026-12-03T10:00:00.000Z', true, { hinted: true })]);
+    const [cleanCard] = [...clean.cards.values()];
+    const [hintedCard] = [...hinted.cards.values()];
+    expect(cleanCard!.key).toBe(hintedCard!.key);
+    expect(Date.parse(hintedCard!.dueAt)).toBeLessThan(Date.parse(cleanCard!.dueAt));
+  });
+
+  test('a suspended card never falls due, and reactivating brings it back', async () => {
+    const { getDueCardsSorted, forecastReviewLoad } = await import('../src/index.ts');
+    const base: LearningEvent[] = [review('2026-12-01T10:00:00.000Z', false)];
+    expect(getDueCardsSorted(project(base), undefined, NOW)).toHaveLength(1);
+    const suspend = { ...at('2026-12-02T10:00:00.000Z'), kind: 'card_suspended' as const, payload: { nodeId: 'da:hej', skill: 'listening_meaning' as const, suspended: true } };
+    const suspended = project([...base, suspend]);
+    expect([...suspended.cards.values()][0]!.suspended).toBe(true);
+    expect(getDueCardsSorted(suspended, undefined, NOW)).toHaveLength(0);
+    expect(forecastReviewLoad(suspended, NOW, 3, UTC).every((day) => day.count === 0)).toBe(true);
+    const resume = { ...at('2026-12-03T10:00:00.000Z'), kind: 'card_suspended' as const, payload: { nodeId: 'da:hej', skill: 'listening_meaning' as const, suspended: false } };
+    expect(getDueCardsSorted(project([...base, suspend, resume]), undefined, NOW)).toHaveLength(1);
+  });
+
+  test('explainDue says how long ago and the estimated recall against the goal', async () => {
+    const { explainDue, DEFAULT_LEARNER_PREFERENCES } = await import('../src/index.ts');
+    const state = project([review('2026-12-04T10:00:00.000Z', true)]);
+    const card = [...state.cards.values()][0]!;
+    const text = explainDue(card, DEFAULT_LEARNER_PREFERENCES, NOW);
+    expect(text).toMatch(/^Hace 6 días · recuerdo estimado \d+ % \(tu objetivo es \d+ %\)$/);
+  });
+
+  test('forecast counts overdue cards today and the rest on their day', async () => {
+    const { forecastReviewLoad } = await import('../src/index.ts');
+    const state = project([review('2026-12-01T10:00:00.000Z', false)]);
+    const load = forecastReviewLoad(state, NOW, 7, UTC);
+    expect(load).toHaveLength(7);
+    expect(load[0]).toEqual({ dayKey: '2026-12-10', count: 1, minutes: 1 });
+    expect(load[6]!.dayKey).toBe('2026-12-16');
+  });
+
+  test('a higher retention goal costs more review minutes', async () => {
+    const { simulateRetentionLoad } = await import('../src/index.ts');
+    const events: LearningEvent[] = [];
+    for (let i = 0; i < 40; i += 1) {
+      events.push({ ...at('2026-12-01T10:00:00.000Z'), kind: 'recall_review', payload: { nodeId: `da:w${i}`, skill: 'listening_meaning', passed: true, latencyMs: 2000, replays: 0 } });
+    }
+    const state = project(events);
+    const low = simulateRetentionLoad(state, 0.8, 30, { now: NOW });
+    const high = simulateRetentionLoad(state, 0.95, 30, { now: NOW });
+    expect(high).toBeGreaterThan(low);
+  });
+
+  test('leeches and example sentences', async () => {
+    const { isLeech, exampleSentencesFor } = await import('../src/index.ts');
+    const card = [...project([review('2026-12-01T10:00:00.000Z', true)]).cards.values()][0]!;
+    expect(isLeech(card)).toBe(false);
+    expect(isLeech({ ...card, lapses: 4 })).toBe(true);
+    const contents = [
+      { id: 'c1', sentences: [
+        { id: 's1', idx: 0, text: 'Hej, Ana!', translationEs: '¡Hola, Ana!', tokens: [{ surface: 'Hej', nodeId: 'da:hej' }] },
+        { id: 's2', idx: 1, text: 'Farvel.', translationEs: 'Adiós.', tokens: [{ surface: 'Farvel', nodeId: 'da:farvel' }] },
+      ] },
+      { id: 'c2', sentences: [{ id: 's3', idx: 0, text: 'Hej, Ana!', translationEs: '¡Hola, Ana!', tokens: [{ surface: 'Hej', nodeId: 'da:hej' }] }] },
+    ] as unknown as ContentItem[];
+    expect(exampleSentencesFor('da:hej', contents)).toEqual([{ text: 'Hej, Ana!', translationEs: '¡Hola, Ana!', contentId: 'c1', sentenceId: 's1' }]);
+  });
+});

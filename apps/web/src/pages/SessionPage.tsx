@@ -5,7 +5,10 @@ import {
   Cloud,
   CloudOff,
   Eye,
+  Lightbulb,
   Mic,
+  PauseCircle,
+  Shuffle,
   RefreshCw,
   RotateCcw,
   Square,
@@ -17,6 +20,8 @@ import {
   findCourseUnitByDialogueId,
   isLearnerDefinedNodeId,
   learnerDefinedNodeId,
+  explainDue,
+  isLeech,
   maskClozeSentence,
   type AnswerCheckResult,
   type ClozeMaskResult,
@@ -214,6 +219,7 @@ function SessionRunner({ mode, pendingOnly = false }: { mode: SavedSessionProgre
     enrollNodes,
     completeContentWithImplicitExposures,
     recordSessionCompleted,
+    now,
   } = useLearner();
 
   // Freeze initial session plan so completing cards doesn't shift indices mid-session
@@ -285,6 +291,8 @@ function SessionRunner({ mode, pendingOnly = false }: { mode: SavedSessionProgre
   const [revealed, setRevealed] = useState(false);
   const [replays, setReplays] = useState(0);
   const [typedCloze, setTypedCloze] = useState('');
+  const [hinted, setHinted] = useState(false);
+  const [exampleIdx, setExampleIdx] = useState(0);
   const [clozeCheck, setClozeCheck] = useState<AnswerCheckResult | null>(null);
 
   // Comprehend (input) interactive sub-state (QA-30)
@@ -399,30 +407,41 @@ function SessionRunner({ mode, pendingOnly = false }: { mode: SavedSessionProgre
 
   // Helper to find a real sentence containing a node (for contextual audio-first SRS & QA-05 cloze)
   const findContextForNode = (
-    node: KnowledgeNode
+    node: KnowledgeNode,
+    exampleIndex = 0
   ): {
     sentence: string;
     clip: AudioClip;
     translationEs: string;
     targetSurface: string;
     cloze: ClozeMaskResult;
+    exampleCount: number;
   } => {
+    const hits: { s: (typeof allContents)[number]['sentences'][number]; hit: ContentToken }[] = [];
+    const seenTexts = new Set<string>();
     for (const c of allContents) {
       for (const s of c.sentences) {
         const hit = s.tokens.find(
           (t) => t.nodeId === node.id || t.mweIds?.includes(node.id)
         );
-        if (hit) {
-          const cloze = maskClozeSentence(s, node);
-          return {
-            sentence: s.text,
-            clip: sentenceClip(s, pack.bcp47SpeechTag),
-            translationEs: s.translationEs,
-            targetSurface: cloze.expectedAnswer || (node.kind === 'mwe' ? node.display : hit.surface),
-            cloze,
-          };
+        if (hit && !seenTexts.has(s.text)) {
+          seenTexts.add(s.text);
+          hits.push({ s, hit });
         }
       }
+    }
+    const chosen = hits.length > 0 ? hits[exampleIndex % hits.length] : undefined;
+    if (chosen) {
+      const { s, hit } = chosen;
+      const cloze = maskClozeSentence(s, node);
+      return {
+        sentence: s.text,
+        clip: sentenceClip(s, pack.bcp47SpeechTag),
+        translationEs: s.translationEs,
+        targetSurface: cloze.expectedAnswer || (node.kind === 'mwe' ? node.display : hit.surface),
+        cloze,
+        exampleCount: hits.length,
+      };
     }
     const text = node.surfaceForms?.[0] ?? node.display;
     const example = node.audioUrl ? undefined : node.exampleSentence;
@@ -439,6 +458,7 @@ function SessionRunner({ mode, pendingOnly = false }: { mode: SavedSessionProgre
       translationEs: example ? node.exampleTranslationEs ?? node.glossEs : node.glossEs,
       targetSurface: cloze.expectedAnswer || text,
       cloze,
+      exampleCount: 1,
     };
   };
 
@@ -463,6 +483,8 @@ function SessionRunner({ mode, pendingOnly = false }: { mode: SavedSessionProgre
       setRevealed(false);
       setReplays(0);
       setTypedCloze('');
+      setHinted(false);
+      setExampleIdx(0);
       setClozeCheck(null);
       setProdSubmitted(false);
       setFluencyListened(false);
@@ -1132,7 +1154,7 @@ function SessionRunner({ mode, pendingOnly = false }: { mode: SavedSessionProgre
             );
           }
 
-          const ctx = findContextForNode(node);
+          const ctx = findContextForNode(node, exampleIdx);
           const formNote = ctx.cloze.matched
             ? node.formNotesEs?.[ctx.targetSurface.toLocaleLowerCase(pack.id)]
             : undefined;
@@ -1165,25 +1187,51 @@ function SessionRunner({ mode, pendingOnly = false }: { mode: SavedSessionProgre
                   passed,
                   latencyMs,
                   replays: Math.max(0, replays - 1),
+                  ...(hinted ? { hinted: true } : {}),
                 },
               });
-
-              setRevealed(false);
-              setStepStartMs(Date.now());
-              setReplays(0);
-              setTypedCloze('');
-              setClozeCheck(null);
-
-              if (cardIdx + 1 < reviewCards.length) {
-                setCardIdx((i) => i + 1);
-              } else {
-                advanceBlock(currentBlock.id, true);
-              }
+              goToNextCard();
             } finally {
               submittingRef.current = false;
               setSubmitting(false);
             }
           };
+
+          const blockId = currentBlock.id;
+          const goToNextCard = () => {
+            setRevealed(false);
+            setStepStartMs(Date.now());
+            setReplays(0);
+            setTypedCloze('');
+            setClozeCheck(null);
+            setHinted(false);
+            setExampleIdx(0);
+            if (cardIdx + 1 < reviewCards.length) {
+              setCardIdx((i) => i + 1);
+            } else {
+              advanceBlock(blockId, true);
+            }
+          };
+
+          const suspendCard = async () => {
+            if (submittingRef.current || !card) return;
+            if (lastSubmittedCardKeyRef.current === submissionGuardKey) return;
+            submittingRef.current = true;
+            lastSubmittedCardKeyRef.current = submissionGuardKey;
+            setSubmitting(true);
+            try {
+              audio.stop();
+              await appendEvent({ kind: 'card_suspended', payload: { nodeId: card.nodeId, skill: card.skill, suspended: true } });
+              goToNextCard();
+            } finally {
+              submittingRef.current = false;
+              setSubmitting(false);
+            }
+          };
+
+          const clozeHint = ctx.cloze.expectedAnswer
+            ? `Empieza por «${ctx.cloze.expectedAnswer[0]}» y tiene ${[...ctx.cloze.expectedAnswer].length} letras.`
+            : undefined;
 
           const checkClozeAnswer = () => {
             if (!typedCloze.trim() || clozeCheck) return;
@@ -1201,6 +1249,16 @@ function SessionRunner({ mode, pendingOnly = false }: { mode: SavedSessionProgre
                   ? 'Escribe la palabra que falta'
                   : 'Escucha y recuerda el significado antes de revelar'}
               </h1>
+              <p className="mt-1 text-xs text-[var(--muted)]">
+                <span className="font-semibold">¿Por qué ahora? </span>
+                {explainDue(card, preferences, now)}
+              </p>
+              {isLeech(card) && (
+                <p className="mt-2 rounded-xl bg-[var(--warm)] px-3 py-2 text-xs">
+                  Esta tarjeta se te resiste ({card.lapses} fallos). Prueba con otro ejemplo, ábrela en la ficha de la palabra o
+                  sácala del repaso un tiempo.
+                </p>
+              )}
 
               <div className="mt-5 flex items-start gap-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
                 <button
@@ -1224,6 +1282,7 @@ function SessionRunner({ mode, pendingOnly = false }: { mode: SavedSessionProgre
                       <p className="mt-1 text-sm text-[var(--muted)]">
                         {ctx.cloze.matched ? ctx.translationEs || node.glossEs : node.glossEs}
                       </p>
+                      {hinted && clozeHint && <p className="mt-1 text-sm font-semibold">{clozeHint}</p>}
                     </>
                   ) : revealed ? (
                     <>
@@ -1242,10 +1301,49 @@ function SessionRunner({ mode, pendingOnly = false }: { mode: SavedSessionProgre
                         </strong>
                         .
                       </p>
+                      {hinted && (
+                        <p lang={pack.id} className="text-base font-medium">
+                          {ctx.sentence}
+                        </p>
+                      )}
                     </div>
                   )}
                 </div>
               </div>
+
+              <div className="mt-3 flex flex-wrap gap-2 text-xs">
+                {!hinted && !clozeCheck && !(revealed && !isCloze) && (
+                  <button
+                    type="button"
+                    onClick={() => setHinted(true)}
+                    className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 font-bold"
+                  >
+                    <Lightbulb className="h-3.5 w-3.5" /> {isCloze ? 'Pista' : 'Pista: ver la frase escrita'}
+                  </button>
+                )}
+                {ctx.exampleCount > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setExampleIdx((value) => value + 1)}
+                    className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 font-bold"
+                  >
+                    <Shuffle className="h-3.5 w-3.5" /> Otro ejemplo
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void suspendCard()}
+                  className="ml-auto inline-flex min-h-11 items-center gap-1.5 rounded-full px-3.5 font-bold text-[var(--muted)] hover:text-[var(--ink)] disabled:opacity-50"
+                >
+                  <PauseCircle className="h-3.5 w-3.5" /> Sacar del repaso
+                </button>
+              </div>
+              {hinted && (
+                <p className="mt-1 text-[11px] text-[var(--muted)]">
+                  Con pista, si aciertas la tarjeta vuelve un poco antes.
+                </p>
+              )}
 
               {/* Production Cloze Typing UI */}
               {isCloze ? (

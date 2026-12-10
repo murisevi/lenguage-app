@@ -338,6 +338,18 @@ export interface RecallReviewEvent extends BaseLearningEvent {
     replays: number;
     contentId?: ContentId;
     sentenceId?: string;
+    /** Passed after opening a hint: graded Hard instead of Good. */
+    hinted?: boolean;
+  };
+}
+
+/** The learner takes a card out of review (or puts it back). Suspended cards never fall due. */
+export interface CardSuspendedEvent extends BaseLearningEvent {
+  kind: 'card_suspended';
+  payload: {
+    nodeId: NodeId;
+    skill: SrsSkill;
+    suspended: boolean;
   };
 }
 
@@ -571,6 +583,7 @@ export interface UnitProgressSavedEvent extends BaseLearningEvent {
 export type LearningEvent =
   | CardEnrolledEvent
   | RecallReviewEvent
+  | CardSuspendedEvent
   | ImplicitExposureEvent
   | NodeLookupEvent
   | NodeMarkedKnownEvent
@@ -659,6 +672,8 @@ export interface SrsCardState {
   lastReviewAt?: string;
   lastImplicitAt?: string;
   implicitBoosts: number;
+  /** Taken out of review by the learner; it keeps its memory state but never falls due. */
+  suspended?: boolean;
 }
 
 export type NodeMasteryStatus = 'unseen' | 'learning' | 'known';

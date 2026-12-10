@@ -5,6 +5,7 @@ import { useMemo, useState } from 'react';
 import { useAudioPlayback } from '../audio/speechEngine.ts';
 import { ChoiceChips } from '../components/ChoiceChips.tsx';
 import { PlaybackSpeedControl } from '../components/PlaybackSpeedControl.tsx';
+import { ReviewLoadPanel } from '../components/ReviewLoadPanel.tsx';
 import { useLearner } from '../state/LearnerProvider.tsx';
 import { courseVocabulary, formatNextReview, practiceScopes, reviewRounds, ROUND_SIZE, shuffledVocabulary, studiedVocabulary, type VocabularyWord } from '../state/vocabulary.ts';
 
@@ -163,6 +164,8 @@ export function ReviewPage() {
           </div>
         </> : <p className="text-sm">Completa una unidad o guarda una palabra desde el lector para practicarla aquí. <Link className="font-bold underline" to="/course">Ir al curso</Link></p>}
       </section>
+
+      {projection.cards.size > 0 && <ReviewLoadPanel />}
 
       <div className="grid gap-3 sm:grid-cols-2">
         <Link to="/course/vocabulary" className={tool}>
