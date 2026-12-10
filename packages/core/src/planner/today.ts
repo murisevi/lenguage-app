@@ -184,17 +184,43 @@ export function recommendTodayAction(input: TodayInput): TodayPlan {
         };
 
   const extras = [...(input.extras ?? [])].sort((a, b) => b.priority - a.priority);
+
+  // Recent real-life outing where something was missing (not yet resolved since).
+  const resolvedSituations = new Set<string>();
+  let fieldFollowUp: TodayAction | undefined;
+  for (const log of projection.fieldLogs) {
+    if (now.getTime() - Date.parse(log.createdAt) > 7 * 86_400_000) break;
+    if (log.outcome === 'resolved') {
+      resolvedSituations.add(log.situationId);
+      continue;
+    }
+    if (!resolvedSituations.has(log.situationId) && log.missing) {
+      const sit = pack.situations?.find((s) => s.id === log.situationId);
+      fieldFollowUp = {
+        kind: 'field_followup',
+        titleEs: `Prepara lo que te faltó en ${sit?.titleEs.toLowerCase() ?? 'tu última salida'}`,
+        reasonEs: `Anotaste que te faltó: «${log.missing}».`,
+        minutes: Math.min(4, available),
+        to: '/outing',
+        search: { situation: log.situationId },
+      };
+      break;
+    }
+  }
+
   const backlog = review && dueCount >= REVIEW_BACKLOG_FIRST ? review : undefined;
   const checks = missionActions.filter((action) => action.kind === 'mission_check');
 
   if (available < 5) {
     candidates.push(session);
     if (resume) candidates.push(resume);
+    if (fieldFollowUp) candidates.push(fieldFollowUp);
     if (review) candidates.push(review);
   } else {
     if (backlog) candidates.push(backlog);
     if (resume) candidates.push(resume);
     candidates.push(...checks, ...extras);
+    if (fieldFollowUp) candidates.push(fieldFollowUp);
     if (review && !backlog) candidates.push(review);
     if (nextUnit && !resume) candidates.push(nextUnit);
     candidates.push(...missionActions.filter((action) => action.kind === 'mission'));

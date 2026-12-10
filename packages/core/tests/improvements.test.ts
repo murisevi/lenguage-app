@@ -654,3 +654,41 @@ describe('collections of saved sentences (11.1)', () => {
     expect(state.collections.get('Calle')).toEqual([{ contentId: 'c1', sentenceId: 's2' }]);
   });
 });
+
+describe('outings and field log follow-up (12.1)', () => {
+  test('projects field_log and proposes practicing what was missing in Hoy', async () => {
+    const { recommendTodayAction } = await import('../src/index.ts');
+    const packWithSituations = {
+      id: 'da-DK',
+      nodes: [],
+      edges: [],
+      seedContents: [],
+      course: [],
+      situations: [{ id: 'bakery', titleEs: 'Panadería', phrases: [{ text: 'Hej', translationEs: 'Hola' }] }],
+    } as unknown as LanguagePack;
+    const events: LearningEvent[] = [
+      {
+        ...at('2026-12-09T17:00:00.000Z'),
+        kind: 'field_log',
+        payload: { situationId: 'bakery', heard: 'precio', missing: 'pedir que lo corten', outcome: 'partial' },
+      },
+    ];
+    const state = project(events);
+    expect(state.fieldLogs).toHaveLength(1);
+    expect(state.fieldLogs[0]!.missing).toBe('pedir que lo corten');
+
+    const plan = recommendTodayAction({
+      pack: packWithSituations,
+      projection: state,
+      events,
+      now: NOW,
+      availableMinutes: 15,
+      context: 'listen',
+      dueCount: 0,
+      sessionMinutes: 15,
+    });
+    expect(plan.primary.kind).toBe('field_followup');
+    expect(plan.primary.reasonEs).toContain('pedir que lo corten');
+    expect(plan.primary.to).toBe('/outing');
+  });
+});

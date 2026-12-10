@@ -309,6 +309,17 @@ export function TodayPage() {
         }}
       />
 
+      {pack.situations && pack.situations.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          <Link
+            to="/outing"
+            className="inline-flex min-h-11 items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 text-xs font-bold text-[var(--ink)] hover:border-[var(--ink)]"
+          >
+            Voy a salir · frases rápidas y registro
+          </Link>
+        </div>
+      )}
+
       {/* Main Grid: Session Card + Street Houses */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2 lg:items-start">
         {/* Session Card */}

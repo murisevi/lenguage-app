@@ -269,6 +269,7 @@ export function projectLearnerState(
   const comprehensionChecks: LearnerProjection['comprehensionChecks'] = new Map();
   const gistReports: LearnerProjection['gistReports'] = new Map();
   const collections: LearnerProjection['collections'] = new Map();
+  const fieldLogs: LearnerProjection['fieldLogs'] = [];
 
   const offsetMinutes = options.timeZoneOffsetMinutes ?? now.getTimezoneOffset();
   const offsetMs = offsetMinutes * MS_PER_MINUTE;
@@ -710,6 +711,19 @@ export function projectLearnerState(
         break;
       }
 
+      case 'field_log': {
+        const { situationId, heard, missing, outcome } = event.payload;
+        fieldLogs.push({
+          eventId: event.eventId,
+          situationId,
+          ...(heard?.trim() ? { heard: heard.trim() } : {}),
+          ...(missing?.trim() ? { missing: missing.trim() } : {}),
+          outcome,
+          createdAt: event.createdAt,
+        });
+        break;
+      }
+
       case 'course_unit_completed': {
         const { unitId, durationMs, outcome, practiceScore, timing } = event.payload;
         completedUnitIds.add(unitId);
@@ -874,5 +888,6 @@ export function projectLearnerState(
     comprehensionChecks,
     gistReports,
     collections,
+    fieldLogs: fieldLogs.reverse(),
   };
 }

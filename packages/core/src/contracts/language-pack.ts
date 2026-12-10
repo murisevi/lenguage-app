@@ -10,6 +10,7 @@ import type {
   Mission,
   NodeEdge,
   OrthographyHint,
+  OutingSituation,
   PhonologicalContrast,
   WritingIssue,
   WritingIssueKind,
@@ -146,6 +147,8 @@ export interface LanguagePack {
   };
   /** Real-life situations practised over a week and checked with unseen variants and voices. */
   readonly missions?: Mission[];
+  /** Quick-reference real-life phrase sheets for «Voy a salir». */
+  readonly situations?: OutingSituation[];
   readonly listeningLab?: {
     dictation: DictationItem[];
     numberModes: NumberListeningMode[];

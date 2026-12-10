@@ -631,6 +631,25 @@ export interface SentenceSavedEvent extends BaseLearningEvent {
   };
 }
 
+export interface OutingSituation {
+  id: string;
+  titleEs: string;
+  phrases: { text: string; translationEs: string; audioUrl?: string }[];
+}
+
+export type FieldLogOutcome = 'resolved' | 'partial' | 'not_resolved';
+
+/** Real-life Danish encounter logged by the learner after an outing. */
+export interface FieldLogEvent extends BaseLearningEvent {
+  kind: 'field_log';
+  payload: {
+    situationId: string;
+    heard?: string;
+    missing?: string;
+    outcome: FieldLogOutcome;
+  };
+}
+
 export type LearningEvent =
   | CardEnrolledEvent
   | RecallReviewEvent
@@ -654,7 +673,8 @@ export type LearningEvent =
   | UnitProgressSavedEvent
   | ComprehensionCheckEvent
   | GistSelfReportEvent
-  | SentenceSavedEvent;
+  | SentenceSavedEvent
+  | FieldLogEvent;
 
 // ============================================================================
 // Learner Preferences & Projections
@@ -825,6 +845,15 @@ export interface LearnerProjection {
   gistReports: Map<ContentId, { understood: boolean; unaidedPct: number; createdAt: string }>;
   /** Saved sentences grouped by collection name. */
   collections: Map<string, { contentId: ContentId; sentenceId: string }[]>;
+  /** Real-world encounters logged in «Voy a salir», newest first. */
+  fieldLogs: {
+    eventId: EventId;
+    situationId: string;
+    heard?: string;
+    missing?: string;
+    outcome: FieldLogOutcome;
+    createdAt: string;
+  }[];
 }
 
 export interface UnitProgressView {

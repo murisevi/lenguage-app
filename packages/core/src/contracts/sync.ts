@@ -278,6 +278,15 @@ export const LearningEventSchema = z.discriminatedUnion('kind', [
       saved: z.boolean(),
     }),
   }),
+  BaseEventSchema.extend({
+    kind: z.literal('field_log'),
+    payload: z.object({
+      situationId: z.string().min(1).max(120),
+      heard: z.string().max(600).optional(),
+      missing: z.string().max(600).optional(),
+      outcome: z.enum(['resolved', 'partial', 'not_resolved']),
+    }),
+  }),
 ]);
 
 export const SyncPushRequestSchema = z.object({

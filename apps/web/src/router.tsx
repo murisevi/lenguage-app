@@ -10,6 +10,7 @@ import { CoursePage } from './pages/CoursePage.tsx';
 import { EarPage } from './pages/EarPage.tsx';
 import { LibraryPage } from './pages/LibraryPage.tsx';
 import { MissionPage } from './pages/MissionPage.tsx';
+import { OutingPage } from './pages/OutingPage.tsx';
 import { PlacementPage } from './pages/PlacementPage.tsx';
 import { WelcomePage } from './pages/WelcomePage.tsx';
 import { ProgressPage } from './pages/ProgressPage.tsx';
@@ -110,6 +111,14 @@ const missionRoute = createRoute({
   component: MissionPage,
 });
 
+const outingRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/outing',
+  validateSearch: (search: Record<string, unknown>): { situation?: string } =>
+    typeof search.situation === 'string' && search.situation ? { situation: search.situation } : {},
+  component: OutingPage,
+});
+
 const welcomeRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/welcome',
@@ -156,6 +165,7 @@ const routeTree = rootRoute.addChildren([
   readerRoute,
   earRoute,
   missionRoute,
+  outingRoute,
   writeRoute,
   welcomeRoute,
   placementRoute,
