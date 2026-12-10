@@ -2,6 +2,7 @@ import { Hash, Volume2 } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { NumberListeningMode } from '@lenguage/core';
 import { useAudioPlayback } from '../audio/speechEngine.ts';
+import { usePlaybackSpeed } from '../audio/PlaybackSpeedProvider.tsx';
 import { useLearner } from '../state/LearnerProvider.tsx';
 import { PlaybackSpeedControl } from './PlaybackSpeedControl.tsx';
 
@@ -9,6 +10,7 @@ const MAX_ATTEMPT_MS = 300_000;
 
 export function NumberListening({ modes, languageId }: { modes: NumberListeningMode[]; languageId: string }) {
   const { recordNumberDrillAttempt } = useLearner();
+  const { rate } = usePlaybackSpeed();
   const audio = useAudioPlayback();
   const [mode, setMode] = useState(() => modes[0]!);
   const [item, setItem] = useState(() => mode.generate());
@@ -68,6 +70,11 @@ export function NumberListening({ modes, languageId }: { modes: NumberListeningM
         </button>
         <PlaybackSpeedControl />
       </div>
+      {mode.id === 'purchase' && (
+        <p className="mt-2 text-xs text-[var(--muted)]">
+          Escucha los dos importes: el vendedor rectifica («nej undskyld, det bliver…»). Escribe el precio final.
+        </p>
+      )}
       {audio.error && <p role="status" className="mt-2 text-xs text-[var(--strand-output)]">{audio.error}</p>}
       <form className="mt-3 flex flex-wrap gap-2" onSubmit={(event) => {
         event.preventDefault();
@@ -79,7 +86,7 @@ export function NumberListening({ modes, languageId }: { modes: NumberListeningM
             : 0;
         setResult(correct);
         setScore((previous) => ({ right: previous.right + Number(correct), total: previous.total + 1 }));
-        void recordNumberDrillAttempt({ modeId: mode.id, correct, durationMs });
+        void recordNumberDrillAttempt({ modeId: mode.id, correct, durationMs, speed: rate });
       }}>
         <input
           type="text" inputMode={mode.inputMode} aria-label="Respuesta en cifras" placeholder={`Ej. ${mode.example}`}

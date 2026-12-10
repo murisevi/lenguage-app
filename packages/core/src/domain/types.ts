@@ -429,7 +429,7 @@ export interface DictationAttemptEvent extends BaseLearningEvent {
 /** One answer in the numbers, clock times and prices drill. */
 export interface NumberDrillAttemptEvent extends BaseLearningEvent {
   kind: 'number_drill_attempt';
-  payload: { modeId: string; correct: boolean; durationMs: number };
+  payload: { modeId: string; correct: boolean; durationMs: number; speed?: number };
 }
 
 /** Preferences shared by every device of the learner; the latest value of each field wins. */

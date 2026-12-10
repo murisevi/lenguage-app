@@ -127,3 +127,20 @@ describe('lang-da · seed dialogue comprehension and reduction notes (9.2)', () 
     }
   });
 });
+
+describe('lang-da · numbers in purchase context (9.3)', () => {
+  test('purchase mode rectifies the initial price and accepts only the final amount', async () => {
+    const { danishPurchaseItem, DANISH_NUMBER_MODES } = await import('../src/numbers/listening.ts');
+    expect(DANISH_NUMBER_MODES.some((m) => m.id === 'purchase')).toBe(true);
+    const item = danishPurchaseItem(42, 68);
+    expect(item.spoken).toContain('nej undskyld, det bliver');
+    expect(item.accepts('68')).toBe(true);
+    expect(item.accepts('68,00')).toBe(true);
+    expect(item.accepts('42')).toBe(false);
+    expect(item.audioUrls.length).toBe(6);
+    for (const url of item.audioUrls) {
+      const exists = await Bun.file(new URL(`../../../apps/web/public${url}`, import.meta.url)).exists();
+      expect(exists).toBe(true);
+    }
+  });
+});

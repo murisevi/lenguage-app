@@ -14,6 +14,8 @@ export const DANISH_NUMBER_DRILL_WORDS = [
   { id: 'kroner', text: 'kroner' },
   { id: 'og', text: 'og' },
   { id: 'oere', text: 'øre' },
+  { id: 'det-bliver', text: 'Det bliver' },
+  { id: 'nej-undskyld-det-bliver', text: 'Nej undskyld, det bliver' },
 ];
 
 function numberItem(value: number): NumberListeningItem {
@@ -68,10 +70,43 @@ export function danishPriceItem(kroner: number, ore: number): NumberListeningIte
   };
 }
 
+export function danishPurchaseItem(initialKroner: number, finalKroner: number): NumberListeningItem {
+  const unit1 = initialKroner === 1 ? 'krone' : 'kroner';
+  const unit2 = finalKroner === 1 ? 'krone' : 'kroner';
+  const finalInfo = toDanishNumber(finalKroner);
+  const audioUrls = [
+    wordAudio('det-bliver'),
+    numberAudio(initialKroner),
+    wordAudio(unit1),
+    wordAudio('nej-undskyld-det-bliver'),
+    numberAudio(finalKroner),
+    wordAudio(unit2),
+  ];
+  const spoken = `Det bliver ${spokenNumber(initialKroner)} ${unit1}… nej undskyld, det bliver ${spokenNumber(finalKroner)} ${unit2}.`;
+  return {
+    audioUrls,
+    spoken,
+    answer: `${finalKroner} kr`,
+    explanationEs: `Primero dijo ${initialKroner} y luego rectificó a ${finalKroner} kroner${finalInfo.breakdownEs ? ` (${finalInfo.breakdownEs})` : ''}.`,
+    accepts(input) {
+      const match = input.trim().replace(/\s*kr\.?$/i, '').match(/^(\d{1,3})(?:[,.]0{1,2})?$/);
+      return !!match && Number(match[1]) === finalKroner;
+    },
+  };
+}
+
+function randomPurchaseItem(): NumberListeningItem {
+  const initial = randomBetween(18, 95);
+  let final = randomBetween(18, 95);
+  if (final === initial) final = final >= 90 ? final - 7 : final + 7;
+  return danishPurchaseItem(initial, final);
+}
+
 export const DANISH_NUMBER_MODES: NumberListeningMode[] = [
   { id: 'a0_0_20', label: '0–20 (A0)', example: '12', inputMode: 'numeric', generate: () => numberItem(randomBetween(0, 20)) },
   { id: 'base20_50_99', label: '50–99', example: '52', inputMode: 'numeric', generate: () => numberItem(randomBetween(50, 99)) },
   { id: 'all_0_99', label: '0–99', example: '52', inputMode: 'numeric', generate: () => numberItem(randomBetween(0, 99)) },
   { id: 'time', label: 'Horas', example: '14:05', inputMode: 'text', generate: () => danishTimeItem(randomBetween(1, 23), randomBetween(0, 11) * 5) },
   { id: 'price', label: 'Precios', example: '52,50', inputMode: 'decimal', generate: () => danishPriceItem(randomBetween(1, 99), randomBetween(0, 19) * 5) },
+  { id: 'purchase', label: 'Compra', example: '68', inputMode: 'numeric', generate: randomPurchaseItem },
 ];

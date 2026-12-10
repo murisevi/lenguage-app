@@ -144,6 +144,7 @@ export const LearningEventSchema = z.discriminatedUnion('kind', [
       modeId: z.string().min(1).max(80),
       correct: z.boolean(),
       durationMs: z.number().nonnegative(),
+      speed: z.number().min(0.5).max(2).optional(),
     }),
   }),
   BaseEventSchema.extend({
