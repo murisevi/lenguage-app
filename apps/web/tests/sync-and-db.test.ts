@@ -2,13 +2,16 @@ import { describe, expect, test } from 'bun:test';
 import { createEventId, type ContentItem, type LearningEvent } from '@lenguage/core';
 import {
   clearQuarantinedEvent,
+  deleteTake,
   getStoredPreferences,
   importBackupJson,
   listFailedUploads,
   listQuarantinedEvents,
+  listTakes,
   putValidatedEvent,
   queueContentDelete,
   retryFailedUploadInDb,
+  saveTake,
   type LocalCollectionLike,
   type LocalDbLike,
   type LocalTableLike,
@@ -423,5 +426,34 @@ describe('AI request error handling, slow notice, and translation (QA-16, QA-23,
     expect(calledUrl).toBe('/api/translate');
     expect(res.translations).toEqual(['Vivo en Copenhague.']);
     expect(res.provider).toBe('anthropic');
+  });
+});
+
+describe('local-only pronunciation takes (10.1)', () => {
+  test('saves, lists oldest-first, deletes takes locally, and never touches sync tables', async () => {
+    const db = createMemoryDb();
+    const id1 = await saveTake(
+      { contentId: 'c1', sentenceId: 's1', blob: new Blob(['first'], { type: 'audio/webm' }), focus: 'stod' },
+      db
+    );
+    await Bun.sleep(5);
+    const id2 = await saveTake(
+      { contentId: 'c1', sentenceId: 's1', blob: new Blob(['second'], { type: 'audio/webm' }), focus: 'soft_d' },
+      db
+    );
+    await saveTake(
+      { contentId: 'c1', sentenceId: 's2', blob: new Blob(['other'], { type: 'audio/webm' }), focus: 'rhythm' },
+      db
+    );
+
+    const s1Takes = await listTakes('s1', db);
+    expect(s1Takes.map((t) => t.id)).toEqual([id1, id2]);
+    expect(s1Takes.map((t) => t.focus)).toEqual(['stod', 'soft_d']);
+    // Takes never enter synced tables (events/media).
+    expect((await db.events.toArray()).length).toBe(0);
+    expect((await db.media.toArray()).length).toBe(0);
+
+    await deleteTake(id1, db);
+    expect((await listTakes('s1', db)).map((t) => t.id)).toEqual([id2]);
   });
 });

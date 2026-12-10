@@ -31,6 +31,7 @@ import { useAudioPlayback, useVoiceRecorder } from '../audio/speechEngine.ts';
 import { NON_LEXICAL_PREFIX, NodeInspectorSheet } from '../components/NodeInspectorSheet.tsx';
 import { PlaybackSpeedControl } from '../components/PlaybackSpeedControl.tsx';
 import { ChoiceChips } from '../components/ChoiceChips.tsx';
+import { TakesPanel } from '../components/TakesPanel.tsx';
 import { TimingEditor } from '../components/TimingEditor.tsx';
 import type { TutorContext } from '../components/TutorPanel.tsx';
 import { WritingPractice } from '../components/WritingPractice.tsx';
@@ -574,6 +575,15 @@ function ReaderContent({ contentId }: { contentId: string }) {
       {usesDeviceVoice && <p className="text-xs text-[var(--muted)]">Las frases sin archivo se leen con la voz danesa del dispositivo.</p>}
       {audio.error && <p role="status" className="text-xs text-[var(--strand-output)]">{audio.error}</p>}
       {recorder.error && <p className="text-xs font-semibold text-[var(--strand-output)]">{recorder.error}</p>}
+
+      {shadowingMode && content.sentences[activeIdx] && (
+        <TakesPanel
+          contentId={content.id}
+          sentenceId={content.sentences[activeIdx]!.id}
+          sentenceText={content.sentences[activeIdx]!.text}
+          recordedBlob={recorder.recordedBlob}
+        />
+      )}
 
       {hasRecording && (
         <div className="flex flex-wrap items-center gap-2 text-xs">

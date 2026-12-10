@@ -49,6 +49,7 @@ export function useVoiceRecorder() {
   const [isRecording, setIsRecording] = useState(false);
   const [isRequesting, setIsRequesting] = useState(false);
   const [recordedUrl, setRecordedUrl] = useState<string | null>(null);
+  const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
   const [error, setError] = useState<string | null>(null);
   const capture = useRef<{ recorder: MediaRecorder; stream: MediaStream } | null>(null);
   const url = useRef<string | null>(null);
@@ -73,6 +74,7 @@ export function useVoiceRecorder() {
   const clearRecording = useCallback(() => {
     release();
     setRecordedUrl(null);
+    setRecordedBlob(null);
     setIsRecording(false);
     setIsRequesting(false);
     setError(null);
@@ -100,7 +102,9 @@ export function useVoiceRecorder() {
         input.getTracks().forEach((track) => track.stop());
         setIsRecording(false);
         if (chunks.length) {
-          url.current = URL.createObjectURL(new Blob(chunks, { type: recorder.mimeType || chunks[0]!.type }));
+          const blob = new Blob(chunks, { type: recorder.mimeType || chunks[0]!.type });
+          url.current = URL.createObjectURL(blob);
+          setRecordedBlob(blob);
           setRecordedUrl(url.current);
         } else {
           setError('La toma quedó vacía. Vuelve a grabar.');
@@ -130,6 +134,7 @@ export function useVoiceRecorder() {
     isRecording,
     isRequesting,
     recordedUrl,
+    recordedBlob,
     error,
     startRecording,
     stopRecording,

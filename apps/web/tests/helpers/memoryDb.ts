@@ -7,6 +7,7 @@ import type {
   StoredEventRow,
   StoredImportedContentRow,
   StoredMediaRow,
+  StoredTakeRow,
 } from '../../src/db/localDb.ts';
 
 export class MemoryTable<T extends Record<string, unknown>, K extends string> implements LocalTableLike<T, K> {
@@ -103,6 +104,7 @@ export function createMemoryDb(): LocalDbLike {
     importedContents: new MemoryTable<StoredImportedContentRow, string>('id'),
     media: new MemoryTable<StoredMediaRow, string>('id'),
     pendingDeletes: new MemoryTable<PendingContentDeleteRow, string>('contentId'),
+    takes: new MemoryTable<StoredTakeRow, string>('id'),
     meta: new MemoryTable<MetaRow, string>('key'),
   };
 }

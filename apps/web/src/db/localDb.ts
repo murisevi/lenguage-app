@@ -69,6 +69,19 @@ export interface StoredTutorAnswerRow {
   createdAt: string;
 }
 
+/** Local-only voice take saved by explicit learner decision. Never synced or uploaded. */
+export type PronunciationFocus = 'rhythm' | 'stod' | 'vowel' | 'soft_d';
+
+export interface StoredTakeRow {
+  id: string;
+  contentId: string;
+  sentenceId: string;
+  focus: PronunciationFocus;
+  mimeType: string;
+  blob: Blob;
+  createdAt: string;
+}
+
 export interface MetaRow {
   key: string;
   value: unknown;
@@ -128,6 +141,7 @@ export interface LocalDbLike {
   importedContents: LocalTableLike<StoredImportedContentRow, string>;
   media: LocalTableLike<StoredMediaRow, string>;
   pendingDeletes: LocalTableLike<PendingContentDeleteRow, string>;
+  takes?: LocalTableLike<StoredTakeRow, string>;
   meta: LocalTableLike<MetaRow, string>;
   transaction?<R>(mode: 'rw' | 'r', ...args: unknown[]): PromiseLike<R>;
 }
@@ -138,6 +152,7 @@ class KlangLocalDb extends Dexie {
   media!: EntityTable<StoredMediaRow, 'id'>;
   pendingDeletes!: EntityTable<PendingContentDeleteRow, 'contentId'>;
   tutorAnswers!: EntityTable<StoredTutorAnswerRow, 'key'>;
+  takes!: EntityTable<StoredTakeRow, 'id'>;
   meta!: EntityTable<MetaRow, 'key'>;
 
   constructor() {
@@ -155,6 +170,10 @@ class KlangLocalDb extends Dexie {
     // Version 3 adds offline deletion queue for imported content.
     this.version(3).stores({
       pendingDeletes: 'contentId, deletedAt',
+    });
+    // Version 4 adds device-only pronunciation takes (never synced).
+    this.version(4).stores({
+      takes: 'id, sentenceId, contentId, createdAt',
     });
   }
 }
@@ -746,4 +765,40 @@ export async function getLastBackupAt(db: LocalDbLike = localDb): Promise<string
 export async function getMediaInventory(db: LocalDbLike = localDb): Promise<{ count: number; bytes: number }> {
   const rows = await db.media.toArray();
   return { count: rows.length, bytes: rows.reduce((sum, row) => sum + (row.size || 0), 0) };
+}
+
+/**
+ * Saves a pronunciation take locally on this device only (never synced or exported to the server).
+ */
+export async function saveTake(
+  input: { contentId: string; sentenceId: string; blob: Blob; focus: PronunciationFocus },
+  db: LocalDbLike = localDb
+): Promise<string> {
+  if (!db.takes) throw new Error('La tabla local de tomas no está disponible.');
+  const id = `take-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  await db.takes.put({
+    id,
+    contentId: input.contentId,
+    sentenceId: input.sentenceId,
+    focus: input.focus,
+    mimeType: input.blob.type || 'audio/webm',
+    blob: input.blob,
+    createdAt: new Date().toISOString(),
+  });
+  return id;
+}
+
+/** Lists saved local takes for a sentence, oldest first so first vs latest can be compared. */
+export async function listTakes(
+  sentenceId: string,
+  db: LocalDbLike = localDb
+): Promise<StoredTakeRow[]> {
+  if (!db.takes) return [];
+  const rows = await db.takes.where('sentenceId').equals(sentenceId).toArray();
+  return rows.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+export async function deleteTake(id: string, db: LocalDbLike = localDb): Promise<void> {
+  if (!db.takes) return;
+  await db.takes.delete(id);
 }
