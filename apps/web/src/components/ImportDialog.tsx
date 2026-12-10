@@ -1,3 +1,4 @@
+import { Link } from '@tanstack/react-router';
 import { FileAudio, Globe, Sparkles, Type, X } from 'lucide-react';
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
@@ -25,6 +26,7 @@ const BAND_LABEL = {
   optimal: 'A tu nivel',
   fluency: 'Para fluidez',
   stretch: 'Reto: muchas palabras nuevas',
+  unassessable: 'Sin palabras evaluables',
 } as const;
 
 function formatDuration(ms: number): string {
@@ -271,6 +273,21 @@ export function ImportDialog({ onClose, onImported }: { onClose: () => void; onI
 
         {preview && draft && (
           <section aria-label="Cobertura del texto" className="mt-4 rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-3 text-xs">
+            {preview.coverage.band === 'unassessable' ? (
+              <>
+                <p className="font-display text-base font-extrabold">Sin palabras evaluables</p>
+                <p className="mt-1 text-[var(--muted)]">
+                  El texto solo tiene cifras, nombres o símbolos, así que no se puede medir cuántas palabras conoces.
+                  {draft.sentences.length} {draft.sentences.length === 1 ? 'frase' : 'frases'} · ~{draft.estimatedMinutes} min.
+                </p>
+                {preview.coverage.figureTokens > 0 && (
+                  <Link to="/ear" className="mt-2 inline-flex min-h-11 items-center rounded-full border border-[var(--ink)] px-4 font-bold">
+                    Practicar horas y precios de oído
+                  </Link>
+                )}
+              </>
+            ) : (
+            <>
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <p className="font-display text-base font-extrabold">{preview.coverage.knownPct} % de palabras conocidas</p>
               <span className="font-semibold text-[var(--muted)]">{BAND_LABEL[preview.coverage.band]}</span>
@@ -288,6 +305,8 @@ export function ImportDialog({ onClose, onImported }: { onClose: () => void; onI
               </p>
             )}
             <p className="mt-2 text-[var(--muted)]">Para leer con fluidez conviene un 95–98 % de palabras conocidas.</p>
+            </>
+            )}
           </section>
         )}
 

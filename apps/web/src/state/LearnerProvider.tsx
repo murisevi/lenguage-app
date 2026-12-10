@@ -162,6 +162,8 @@ interface LearnerContextValue {
     mode: 'input' | 'fluency' | 'shadowing';
     durationMs: number;
     lookedUpNodeIds: Set<NodeId>;
+    /** Set when the content is the dialogue of a guided course unit. */
+    unitId?: string;
   }) => Promise<{ implicitCount: number }>;
   recordSessionCompleted: (payload: SessionCompletedEvent['payload']) => Promise<string>;
   recordCourseUnitCompleted: (payload: CourseUnitCompletedEvent['payload']) => Promise<string>;
@@ -728,11 +730,13 @@ export function LearnerProvider({ children }: { children: ReactNode }) {
       mode,
       durationMs,
       lookedUpNodeIds,
+      unitId,
     }: {
       content: ContentItem;
       mode: 'input' | 'fluency' | 'shadowing';
       durationMs: number;
       lookedUpNodeIds: Set<NodeId>;
+      unitId?: string;
     }) => {
       const uniqueNodes = new Set<NodeId>();
       for (const s of content.sentences) {
@@ -753,7 +757,7 @@ export function LearnerProvider({ children }: { children: ReactNode }) {
           deviceId: resolvedDeviceId,
           createdAt: nowIso,
           kind: 'content_completed',
-          payload: { contentId: content.id, mode, durationMs: safeDurationMs },
+          payload: { contentId: content.id, mode, durationMs: safeDurationMs, ...(unitId ? { unitId } : {}) },
         },
         ...[...uniqueNodes].map((nodeId): LearningEvent => ({
           eventId: createEventId(),

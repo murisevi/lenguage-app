@@ -8,3 +8,4 @@ export * from './feedback/reinforce.ts';
 export * from './utils/id.ts';
 export * from './utils/timing.ts';
 export * from './utils/cloze.ts';
+export * from './planner/habit.ts';

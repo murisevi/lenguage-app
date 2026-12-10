@@ -154,6 +154,7 @@ export const LearningEventSchema = z.discriminatedUnion('kind', [
       contentId: z.string().min(1),
       mode: z.enum(['input', 'fluency', 'shadowing']),
       durationMs: z.number().nonnegative(),
+      unitId: z.string().min(1).max(120).optional(),
     }),
   }),
   BaseEventSchema.extend({
@@ -194,8 +195,9 @@ export const LearningEventSchema = z.discriminatedUnion('kind', [
     payload: z.object({
       unitId: z.string().min(1).max(120),
       durationMs: z.number().nonnegative(),
-      outcome: z.enum(['completed', 'skipped']),
+      outcome: z.enum(['completed', 'skipped', 'tested_out']),
       practiceScore: z.number().min(0).max(1).optional(),
+      timing: z.literal('active').optional(),
     }),
   }),
 ]);

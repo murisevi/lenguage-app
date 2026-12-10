@@ -1,0 +1,185 @@
+import { describe, expect, test } from 'bun:test';
+import {
+  computeContentCoverage,
+  getCourseProgress,
+  getWeeklyGoalProgress,
+  isLightWeek,
+  LearningEventSchema,
+  projectLearnerState,
+  weekDayKeys,
+  type ContentItem,
+  type LanguagePack,
+  type LearningEvent,
+} from '../src/index.ts';
+
+let seq = 0;
+export function at(createdAt: string, deviceId = 'pc-1') {
+  seq += 1;
+  return {
+    eventId: `evt-imp-${String(seq).padStart(6, '0')}`,
+    userId: 'user-1',
+    languageId: 'da-DK',
+    deviceId,
+    createdAt,
+  };
+}
+
+const NOW = new Date('2026-12-10T18:00:00Z');
+const UTC = { timeZoneOffsetMinutes: 0 };
+
+function project(events: LearningEvent[], now = NOW) {
+  for (const event of events) expect(LearningEventSchema.safeParse(event).success).toBe(true);
+  return projectLearnerState(events, undefined, now, UTC);
+}
+
+describe('unit minutes are not counted twice (1.1)', () => {
+  test('a legacy 20-minute unit with its dialogue adds up to 20 minutes', () => {
+    const state = project([
+      { ...at('2026-12-10T12:00:00.000Z'), kind: 'content_completed', payload: { contentId: 'da-a0-001', mode: 'input', durationMs: 540_000 } },
+      { ...at('2026-12-10T12:00:01.000Z'), kind: 'course_unit_completed', payload: { unitId: 'u1', durationMs: 1_200_000, outcome: 'completed' } },
+    ]);
+    const day = state.activityByDay.get('2026-12-10')!;
+    expect(day.minutes).toBe(20);
+    expect(state.weeklyMinutesByStrand.study + state.weeklyMinutesByStrand.input).toBe(20);
+  });
+
+  test('legacy writing inside the unit is not added on top of the unit time', () => {
+    const state = project([
+      { ...at('2026-12-10T11:55:00.000Z'), kind: 'production_submission', payload: { contentId: 'da-a0-001', prompt: 'p', responseText: 'Jeg hedder Ana.', durationMs: 180_000 } },
+      { ...at('2026-12-10T11:59:59.000Z'), kind: 'content_completed', payload: { contentId: 'da-a0-001', mode: 'input', durationMs: 540_000 } },
+      { ...at('2026-12-10T12:00:00.000Z'), kind: 'course_unit_completed', payload: { unitId: 'u1', durationMs: 1_200_000, outcome: 'completed' } },
+    ]);
+    expect(state.activityByDay.get('2026-12-10')!.minutes).toBe(20);
+  });
+
+  test('activity on another device during the unit still counts', () => {
+    const state = project([
+      { ...at('2026-12-10T11:50:00.000Z', 'iphone-1'), kind: 'content_completed', payload: { contentId: 'x', mode: 'input', durationMs: 300_000 } },
+      { ...at('2026-12-10T12:00:00.000Z'), kind: 'course_unit_completed', payload: { unitId: 'u1', durationMs: 1_200_000, outcome: 'completed' } },
+    ]);
+    expect(state.activityByDay.get('2026-12-10')!.minutes).toBe(25);
+  });
+
+  test('active-time units credit exactly what they say, in any event order', () => {
+    const events: LearningEvent[] = [
+      { ...at('2026-12-10T12:00:00.000Z'), kind: 'content_completed', payload: { contentId: 'da-a0-001', mode: 'input', durationMs: 540_000, unitId: 'u1' } },
+      { ...at('2026-12-10T12:00:01.000Z'), kind: 'course_unit_completed', payload: { unitId: 'u1', durationMs: 660_000, outcome: 'completed', timing: 'active' } },
+    ];
+    const forward = project(events);
+    const backward = project([...events].reverse());
+    expect(forward.activityByDay.get('2026-12-10')!.minutes).toBe(20);
+    expect(forward.activityByDay.get('2026-12-10')!.bySource.course).toBe(20);
+    expect(backward.activityByDay.get('2026-12-10')).toEqual(forward.activityByDay.get('2026-12-10'));
+  });
+});
+
+describe('skipped, practiced and demonstrated units (1.2)', () => {
+  const pack = {
+    course: [
+      {
+        id: 'm1', order: 1, code: 'M1', titleEs: 'M', subtitleEs: '', cefrBand: 'A0',
+        units: ['u1', 'u2', 'u3', 'u4'].map((id, order) => ({
+          id, moduleId: 'm1', order, code: id, titleEs: id, subtitleEs: '', objectiveEs: '', cefrBand: 'A0',
+          kind: 'lesson', estimatedMinutes: 10, keyNodeIds: [], theoryCards: [], practiceItems: [],
+        })),
+      },
+    ],
+  } as unknown as LanguagePack;
+
+  test('each outcome keeps its meaning and a better later result wins', () => {
+    const state = project([
+      { ...at('2026-12-09T10:00:00Z'), kind: 'course_unit_completed', payload: { unitId: 'u1', durationMs: 0, outcome: 'skipped' } },
+      { ...at('2026-12-09T10:10:00Z'), kind: 'course_unit_completed', payload: { unitId: 'u2', durationMs: 600_000, outcome: 'completed', practiceScore: 0.5, timing: 'active' } },
+      { ...at('2026-12-09T10:20:00Z'), kind: 'course_unit_completed', payload: { unitId: 'u3', durationMs: 60_000, outcome: 'tested_out', timing: 'active' } },
+      { ...at('2026-12-09T10:30:00Z'), kind: 'course_unit_completed', payload: { unitId: 'u2', durationMs: 0, outcome: 'skipped' } },
+    ]);
+    expect(state.unitOutcomes.get('u1')).toBe('skipped');
+    expect(state.unitOutcomes.get('u2')).toBe('practiced');
+    expect(state.unitOutcomes.get('u3')).toBe('demonstrated');
+    const progress = getCourseProgress(pack, state);
+    expect(progress.completed).toBe(3);
+    expect(progress.skipped).toBe(1);
+    expect(progress.demonstrated).toBe(1);
+    expect(progress.nextRecommended?.unit.id).toBe('u4');
+  });
+
+  test('a unit without a session counts as an active day but not for the session streak', () => {
+    const state = project([
+      { ...at('2026-12-10T12:00:00Z'), kind: 'course_unit_completed', payload: { unitId: 'u1', durationMs: 900_000, outcome: 'completed', timing: 'active' } },
+    ]);
+    expect(state.streakDays).toBe(0);
+    const goal = getWeeklyGoalProgress(state, { unit: 'days', target: 5 });
+    expect(goal.activeDays).toBe(1);
+    expect(goal.bySource.course).toBe(15);
+  });
+});
+
+describe('weekly goal (1.2, 5.1)', () => {
+  test('weeks start on Monday', () => {
+    expect(weekDayKeys('2026-12-10')).toEqual([
+      '2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11', '2026-12-12', '2026-12-13',
+    ]);
+    expect(weekDayKeys('2026-12-07')[0]).toBe('2026-12-07');
+    expect(weekDayKeys('2026-12-13')[0]).toBe('2026-12-07');
+  });
+
+  test('coming back after a break halves the target', () => {
+    const review = (createdAt: string) => ({
+      ...at(createdAt),
+      kind: 'session_completed' as const,
+      payload: { mode: 'rescue_2min' as const, durationMs: 120_000, plannedMinutes: 2, blocksDone: 1, blocksPlanned: 1 },
+    });
+    const back = project([review('2026-11-20T10:00:00Z'), review('2026-12-08T10:00:00Z')]);
+    expect(isLightWeek(back)).toBe(true);
+    const goal = getWeeklyGoalProgress(back, { unit: 'days', target: 5 });
+    expect(goal.target).toBe(3);
+    expect(goal.rescueSessions).toBe(1);
+
+    const steady = project([review('2026-12-05T10:00:00Z'), review('2026-12-08T10:00:00Z')]);
+    expect(isLightWeek(steady)).toBe(false);
+    expect(isLightWeek(project([]))).toBe(false);
+  });
+});
+
+describe('coverage without assessable words (1.3)', () => {
+  const item = (text: string, tokens: ContentItem['sentences'][number]['tokens']): ContentItem => ({
+    id: 'c', languageId: 'da-DK', sourceType: 'imported_article', title: 't', subtitleEs: '', levelBand: 'A1',
+    estimatedMinutes: 1, sentences: [{ id: 's1', idx: 0, text, translationEs: '', tokens }],
+  });
+
+  test('only figures', () => {
+    const report = computeContentCoverage(
+      item('12:30. 14:45.', [
+        { surface: '12:30', isNonLexical: true }, { surface: '.', isPunctuation: true },
+        { surface: '14:45', isNonLexical: true }, { surface: '.', isPunctuation: true },
+      ]),
+      project([])
+    );
+    expect(report.band).toBe('unassessable');
+    expect(report.knownPct).toBe(0);
+    expect(report.familiarPct).toBe(0);
+    expect(report.figureTokens).toBe(2);
+  });
+
+  test('only names', () => {
+    const report = computeContentCoverage(
+      item('Mette Frederiksen.', [{ surface: 'Mette', isNonLexical: true }, { surface: 'Frederiksen', isNonLexical: true }, { surface: '.', isPunctuation: true }]),
+      project([])
+    );
+    expect(report.band).toBe('unassessable');
+    expect(report.figureTokens).toBe(0);
+  });
+
+  test('a mixed text is measured on its words only', () => {
+    const report = computeContentCoverage(
+      item('Klokken er 12:30.', [
+        { surface: 'Klokken', nodeId: 'da:klokken' }, { surface: 'er', nodeId: 'da:er' },
+        { surface: '12:30', isNonLexical: true }, { surface: '.', isPunctuation: true },
+      ]),
+      project([])
+    );
+    expect(report.band).not.toBe('unassessable');
+    expect(report.totalLexicalTokens).toBe(2);
+    expect(report.figureTokens).toBe(1);
+  });
+});

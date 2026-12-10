@@ -9,6 +9,7 @@ import {
 } from 'ts-fsrs';
 import {
   DEFAULT_LEARNER_PREFERENCES,
+  type ActivitySource,
   SYNCED_PREFERENCE_KEYS,
   type CardKey,
   type ContentId,
@@ -25,8 +26,15 @@ import {
   type SrsSkill,
   type Strand,
   type SyncedPreferences,
+  type UnitStatus,
   type WritingFeedback,
 } from '../domain/types.ts';
+
+const UNIT_STATUS_RANK: Record<UnitStatus, number> = { skipped: 0, practiced: 1, demonstrated: 2 };
+/** Practice score from which a completed unit counts as demonstrated. */
+export const DEMONSTRATED_PRACTICE_SCORE = 0.8;
+/** Legacy unit events overlapped activity credited this long before the unit started. */
+const UNIT_OVERLAP_SLACK_MS = 5_000;
 
 const MS_PER_MINUTE = 60_000;
 const MS_PER_HOUR = 3_600_000;
@@ -241,6 +249,9 @@ export function projectLearnerState(
   const completedContentIds = new Set<ContentId>();
   const contentLastCompletedAt = new Map<ContentId, string>();
   const completedUnitIds = new Set<string>();
+  const unitOutcomes = new Map<string, UnitStatus>();
+  /** Minutes credited per device, in time order, to remove overlaps from legacy unit events. */
+  const creditLogByDevice = new Map<string, { ms: number; minutes: number }[]>();
   const unitLastCompletedAt = new Map<string, string>();
   const weeklyMinutesByStrand: Record<Strand, number> = {
     input: 0,
@@ -277,6 +288,8 @@ export function projectLearnerState(
         sessionsCompleted: 0,
         standardSessionsCompleted: 0,
         sessionMinutes: 0,
+        rescueSessionsCompleted: 0,
+        bySource: { course: 0, review: 0, practice: 0, writing: 0, external: 0 },
       };
       activityByDayNum.set(dayNum, entry);
     }
@@ -301,10 +314,22 @@ export function projectLearnerState(
     dayNum: number,
     strand: Strand,
     minutes: number,
-    isExternal = false
+    source: ActivitySource,
+    deviceId?: string
   ) => {
     if (minutes <= 0) return;
-    getOrCreateDayActivity(dayNum).minutes += minutes;
+    const isExternal = source === 'external';
+    const day = getOrCreateDayActivity(dayNum);
+    day.minutes += minutes;
+    day.bySource[source] += minutes;
+    if (deviceId) {
+      let log = creditLogByDevice.get(deviceId);
+      if (!log) {
+        log = [];
+        creditLogByDevice.set(deviceId, log);
+      }
+      log.push({ ms: eventMs, minutes });
+    }
     if (eventMs >= sevenDaysAgoMs && eventMs <= futureCutoffMs) {
       weeklyMinutesByStrand[strand] += minutes;
     }
@@ -378,7 +403,8 @@ export function projectLearnerState(
           eventMs,
           dayNum,
           skill === 'listening_meaning' ? 'study' : 'output',
-          reviewMin
+          reviewMin,
+          'review'
         );
 
         // Automatically unlock production card once receptive stability reaches threshold
@@ -500,7 +526,7 @@ export function projectLearnerState(
           lastAttemptAt: event.createdAt,
         });
         const trialMin = Math.min(Math.max(latencyMs / MS_PER_MINUTE, 0.1), 1.0);
-        creditMinutes(eventMs, dayNum, 'study', trialMin);
+        creditMinutes(eventMs, dayNum, 'study', trialMin, 'practice');
         break;
       }
 
@@ -508,7 +534,7 @@ export function projectLearnerState(
         const { durationMs } = event.payload;
         if (durationMs !== undefined && durationMs > 0) {
           const mins = Math.min(Math.max(durationMs / MS_PER_MINUTE, 0.1), 5);
-          creditMinutes(eventMs, dayNum, 'study', mins);
+          creditMinutes(eventMs, dayNum, 'study', mins, 'practice');
         }
         break;
       }
@@ -517,7 +543,7 @@ export function projectLearnerState(
         const { durationMs } = event.payload;
         if (durationMs > 0) {
           const mins = Math.min(Math.max(durationMs / MS_PER_MINUTE, 0.05), 5);
-          creditMinutes(eventMs, dayNum, 'study', mins);
+          creditMinutes(eventMs, dayNum, 'study', mins, 'practice');
         }
         break;
       }
@@ -528,6 +554,8 @@ export function projectLearnerState(
         day.sessionsCompleted += 1;
         if (mode === 'standard') {
           day.standardSessionsCompleted += 1;
+        } else {
+          day.rescueSessionsCompleted += 1;
         }
         day.sessionMinutes += Math.min(Math.max(durationMs / MS_PER_MINUTE, 0), 180);
         break;
@@ -539,12 +567,12 @@ export function projectLearnerState(
       }
 
       case 'content_completed': {
-        const { contentId, mode, durationMs } = event.payload;
+        const { contentId, mode, durationMs, unitId } = event.payload;
         completedContentIds.add(contentId);
         contentLastCompletedAt.set(contentId, event.createdAt);
         const strand: Strand = mode === 'input' ? 'input' : 'fluency';
         const mins = Math.min(Math.max(durationMs / MS_PER_MINUTE, 0.5), 90);
-        creditMinutes(eventMs, dayNum, strand, mins);
+        creditMinutes(eventMs, dayNum, strand, mins, unitId ? 'course' : 'practice', event.deviceId);
         break;
       }
 
@@ -562,7 +590,7 @@ export function projectLearnerState(
           status: feedbackText ? 'ready' : 'pending',
         });
         const mins = Math.min(Math.max(durationMs / MS_PER_MINUTE, 0.5), 45);
-        creditMinutes(eventMs, dayNum, 'output', mins);
+        creditMinutes(eventMs, dayNum, 'output', mins, 'writing', event.deviceId);
         break;
       }
 
@@ -587,17 +615,38 @@ export function projectLearnerState(
             : modality === 'class'
               ? 'study'
               : 'input';
-        creditMinutes(eventMs, dayNum, strand, minutes, true);
+        creditMinutes(eventMs, dayNum, strand, minutes, 'external');
         break;
       }
 
       case 'course_unit_completed': {
-        const { unitId, durationMs, outcome } = event.payload;
+        const { unitId, durationMs, outcome, practiceScore, timing } = event.payload;
         completedUnitIds.add(unitId);
         unitLastCompletedAt.set(unitId, event.createdAt);
-        if (outcome === 'completed' && durationMs > 0) {
-          const mins = Math.min(Math.max(durationMs / MS_PER_MINUTE, 0.5), 90);
-          creditMinutes(eventMs, dayNum, 'study', mins);
+        const status: UnitStatus =
+          outcome === 'skipped'
+            ? 'skipped'
+            : outcome === 'tested_out' || (practiceScore ?? 0) >= DEMONSTRATED_PRACTICE_SCORE
+              ? 'demonstrated'
+              : 'practiced';
+        const previous = unitOutcomes.get(unitId);
+        if (!previous || UNIT_STATUS_RANK[status] > UNIT_STATUS_RANK[previous]) {
+          unitOutcomes.set(unitId, status);
+        }
+        if (outcome !== 'skipped' && durationMs > 0) {
+          let mins = Math.min(Math.max(durationMs / MS_PER_MINUTE, timing === 'active' ? 0 : 0.5), 90);
+          if (timing !== 'active') {
+            // Older clients sent the whole elapsed time of the unit and also credited its dialogue
+            // and writing separately: remove what the same device already credited in that span.
+            const from = eventMs - durationMs - UNIT_OVERLAP_SLACK_MS;
+            const log = creditLogByDevice.get(event.deviceId) ?? [];
+            let overlap = 0;
+            for (let j = log.length - 1; j >= 0 && log[j]!.ms >= from; j--) {
+              if (log[j]!.ms <= eventMs) overlap += log[j]!.minutes;
+            }
+            mins = Math.max(0, mins - overlap);
+          }
+          creditMinutes(eventMs, dayNum, 'study', mins, 'course');
         }
         break;
       }
@@ -677,13 +726,21 @@ export function projectLearnerState(
   for (const s of ['input', 'study', 'output', 'fluency'] as const) {
     weeklyMinutesByStrand[s] = Math.round(weeklyMinutesByStrand[s] * 10) / 10;
   }
+  const round1 = (value: number) => Math.round(value * 10) / 10;
 
   const activityByDay = new Map<string, DayActivity>();
   for (const entry of activityByDayNum.values()) {
     activityByDay.set(entry.dayKey, {
       ...entry,
-      minutes: Math.round(entry.minutes * 10) / 10,
-      sessionMinutes: Math.round(entry.sessionMinutes * 10) / 10,
+      minutes: round1(entry.minutes),
+      sessionMinutes: round1(entry.sessionMinutes),
+      bySource: {
+        course: round1(entry.bySource.course),
+        review: round1(entry.bySource.review),
+        practice: round1(entry.bySource.practice),
+        writing: round1(entry.bySource.writing),
+        external: round1(entry.bySource.external),
+      },
     });
   }
 
@@ -693,6 +750,7 @@ export function projectLearnerState(
     contrasts,
     completedContentIds,
     completedUnitIds,
+    unitOutcomes,
     unitLastCompletedAt,
     weeklyMinutesByStrand,
     monthlyMinutesInApp: Math.round(monthlyMinutesInApp * 10) / 10,

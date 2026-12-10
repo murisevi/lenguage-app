@@ -12,6 +12,7 @@ const BAND_BADGE = {
   optimal: { label: 'A tu nivel', color: 'var(--strand-study)' },
   fluency: { label: 'Para fluidez', color: 'var(--strand-fluency)' },
   stretch: { label: 'Reto', color: 'var(--strand-output)' },
+  unassessable: { label: 'Sin palabras evaluables', color: 'var(--border)' },
 } as const;
 
 export function LibraryPage() {
@@ -70,7 +71,7 @@ export function LibraryPage() {
       );
       if (plannedMatch) return plannedMatch.item.id;
     }
-    const firstUnread = filtered.find(({ completed }) => !completed);
+    const firstUnread = filtered.find(({ completed, coverage }) => !completed && coverage.band !== 'unassessable');
     return firstUnread ? firstUnread.item.id : null;
   }, [filter, filtered, plannedInputId]);
 
@@ -274,7 +275,9 @@ export function LibraryPage() {
 
                 <div className="flex flex-none flex-col items-end">
                   <span className="text-lg font-bold tabular-nums">
-                    {projection.stage === 'A0' && item.sourceType === 'seed_dialogue'
+                    {coverage.band === 'unassessable'
+                      ? '—'
+                      : projection.stage === 'A0' && item.sourceType === 'seed_dialogue'
                       ? `${coverage.familiarPct} %`
                       : `${coverage.knownPct} %`}
                   </span>

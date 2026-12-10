@@ -338,6 +338,8 @@ export interface ContentCompletedEvent extends BaseLearningEvent {
     contentId: ContentId;
     mode: 'input' | 'fluency' | 'shadowing';
     durationMs: number;
+    /** Set when the content was read inside a guided course unit. */
+    unitId?: string;
   };
 }
 
@@ -447,11 +449,24 @@ export interface CourseUnitCompletedEvent extends BaseLearningEvent {
   kind: 'course_unit_completed';
   payload: {
     unitId: string;
+    /**
+     * With `timing: 'active'`, only the active time not already credited by the dialogue
+     * (`content_completed`) or the writing (`production_submission`) of the unit.
+     * Older events carry the whole elapsed time of the unit.
+     */
     durationMs: number;
-    outcome: 'completed' | 'skipped';
+    /** `tested_out`: the learner passed the unit check instead of doing the unit. */
+    outcome: 'completed' | 'skipped' | 'tested_out';
     practiceScore?: number;
+    timing?: 'active';
   };
 }
+
+/** How the learner got past a course unit. */
+export type UnitStatus = 'skipped' | 'practiced' | 'demonstrated';
+
+/** Where the minutes of a day came from. */
+export type ActivitySource = 'course' | 'review' | 'practice' | 'writing' | 'external';
 
 export type LearningEvent =
   | CardEnrolledEvent
@@ -552,6 +567,10 @@ export interface DayActivity {
   standardSessionsCompleted: number;
   /** Duration of the sessions completed that day. */
   sessionMinutes: number;
+  /** Rescue (2-minute) sessions completed that day. */
+  rescueSessionsCompleted: number;
+  /** The same minutes as `minutes`, split by where they came from. */
+  bySource: Record<ActivitySource, number>;
 }
 
 export interface NodeProgress {
@@ -578,7 +597,10 @@ export interface LearnerProjection {
   nodes: Map<NodeId, NodeProgress>;
   contrasts: Map<string, ContrastStats>;
   completedContentIds: Set<ContentId>;
+  /** Units the learner moved past, done or skipped: the course advances past all of them. */
   completedUnitIds: Set<string>;
+  /** Best outcome of each unit in `completedUnitIds`. */
+  unitOutcomes: Map<string, UnitStatus>;
   unitLastCompletedAt: Map<string, string>;
   weeklyMinutesByStrand: Record<Strand, number>;
   monthlyMinutesInApp: number;

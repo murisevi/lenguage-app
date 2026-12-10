@@ -11,13 +11,20 @@ export interface CourseUnitEntry {
 
 export interface ModuleProgress {
   moduleId: string;
+  /** Units moved past, done or skipped. */
   completed: number;
+  /** Of `completed`, units skipped without doing them or passing their check. */
+  skipped: number;
+  /** Of `completed`, units passed with a high practice score or their check. */
+  demonstrated: number;
   total: number;
   isComplete: boolean;
 }
 
 export interface CourseProgressSummary {
   completed: number;
+  skipped: number;
+  demonstrated: number;
   total: number;
   percent: number;
   nextRecommended?: CourseUnitEntry;
@@ -58,23 +65,36 @@ export function getNextRecommendedUnit(
 
 export function getCourseProgress(
   pack: LanguagePack,
-  projection: Pick<LearnerProjection, 'completedUnitIds'>
+  projection: Pick<LearnerProjection, 'completedUnitIds'> & Partial<Pick<LearnerProjection, 'unitOutcomes'>>
 ): CourseProgressSummary {
   const entries = getCourseUnits(pack);
   const byModule = new Map<string, ModuleProgress>();
   let completed = 0;
+  let skipped = 0;
+  let demonstrated = 0;
 
   for (const { module: mod, unit } of entries) {
     const isDone = projection.completedUnitIds.has(unit.id);
+    const status = projection.unitOutcomes?.get(unit.id);
     if (isDone) completed += 1;
     const prev = byModule.get(mod.id) ?? {
       moduleId: mod.id,
       completed: 0,
+      skipped: 0,
+      demonstrated: 0,
       total: 0,
       isComplete: false,
     };
     prev.total += 1;
     if (isDone) prev.completed += 1;
+    if (isDone && status === 'skipped') {
+      prev.skipped += 1;
+      skipped += 1;
+    }
+    if (isDone && status === 'demonstrated') {
+      prev.demonstrated += 1;
+      demonstrated += 1;
+    }
     prev.isComplete = prev.completed >= prev.total;
     byModule.set(mod.id, prev);
   }
@@ -85,6 +105,8 @@ export function getCourseProgress(
 
   return {
     completed,
+    skipped,
+    demonstrated,
     total,
     percent,
     nextRecommended,

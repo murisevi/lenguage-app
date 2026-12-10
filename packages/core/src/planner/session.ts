@@ -53,7 +53,10 @@ export interface ContentCoverageReport {
   /** % of tokens either known or actively learning (useful for A0/A1 scaffolding) */
   familiarPct: number;
   unknownNodeIds: NodeId[];
-  band: 'fluency' | 'optimal' | 'stretch' | 'scaffold';
+  /** Figures such as prices or clock times (left out of the lexical count). */
+  figureTokens: number;
+  /** `unassessable`: no word of the text can be measured (only figures, names or symbols). */
+  band: 'fluency' | 'optimal' | 'stretch' | 'scaffold' | 'unassessable';
 }
 
 export function computeContentCoverage(
@@ -86,10 +89,12 @@ export function computeContentCoverage(
   let knownTokens = 0;
   let learningTokens = 0;
   let unknownTokens = 0;
+  let figureTokens = 0;
   const unknownSet = new Set<NodeId>();
 
   for (const sentence of content.sentences) {
     for (const token of sentence.tokens) {
+      if (!token.isPunctuation && /\p{N}/u.test(token.surface)) figureTokens += 1;
       if (token.isPunctuation || !token.nodeId) continue;
       totalLexicalTokens += 1;
 
@@ -105,14 +110,16 @@ export function computeContentCoverage(
   }
 
   const knownPct =
-    totalLexicalTokens > 0 ? Math.round((knownTokens / totalLexicalTokens) * 100) : 100;
+    totalLexicalTokens > 0 ? Math.round((knownTokens / totalLexicalTokens) * 100) : 0;
   const familiarPct =
     totalLexicalTokens > 0
       ? Math.round(((knownTokens + learningTokens) / totalLexicalTokens) * 100)
-      : 100;
+      : 0;
 
   let band: ContentCoverageReport['band'];
-  if (knownPct >= 99) {
+  if (totalLexicalTokens === 0) {
+    band = 'unassessable';
+  } else if (knownPct >= 99) {
     band = 'fluency';
   } else if (knownPct >= 95) {
     band = 'optimal';
@@ -133,6 +140,7 @@ export function computeContentCoverage(
     knownPct,
     familiarPct,
     unknownNodeIds: [...unknownSet],
+    figureTokens,
     band,
   };
 }
@@ -349,6 +357,7 @@ export function planDailySession({
         item,
         cov: computeContentCoverage(item, projection, pack.edges),
       }))
+      .filter(({ cov }) => cov.band !== 'unassessable')
       .sort((a, b) => {
         const distA = Math.abs(a.cov.knownPct - 96.5);
         const distB = Math.abs(b.cov.knownPct - 96.5);

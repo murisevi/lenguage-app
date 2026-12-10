@@ -12,7 +12,7 @@ import {
   Square,
   Volume2,
 } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   findCourseUnit,
   isLearnerDefinedNodeId,
@@ -30,6 +30,7 @@ import { PlaybackSpeedControl } from '../components/PlaybackSpeedControl.tsx';
 import { TheoryCardView } from '../components/TheoryCardView.tsx';
 import type { TutorContext } from '../components/TutorPanel.tsx';
 import { WritingPractice } from '../components/WritingPractice.tsx';
+import { createActiveTimer } from '../state/activeTime.ts';
 import { learnerNode, useLearner } from '../state/LearnerProvider.tsx';
 
 type UnitStepId = 'theory' | 'vocab' | 'practice' | 'dialogue' | 'production';
@@ -133,7 +134,6 @@ function UnitRunner({ unitId }: { unitId: string }) {
     return list;
   }, [dialogue, entry, keyNodes.length]);
 
-  const startedAtRef = useRef(Date.now());
   const completingRef = useRef(false);
 
   const [stepIdx, setStepIdx] = useState(0);
@@ -164,6 +164,26 @@ function UnitRunner({ unitId }: { unitId: string }) {
 
   // Production step state
   const [prodSubmitted, setProdSubmitted] = useState(false);
+
+  // Active study time per step: only while visible, idle stretches capped.
+  const timerRef = useRef(createActiveTimer());
+  const currentStepId = steps[stepIdx]?.id ?? 'start';
+  useEffect(() => {
+    timerRef.current.setStep(currentStepId);
+  }, [currentStepId]);
+  useEffect(() => {
+    const timer = timerRef.current;
+    const touch = () => timer.touch();
+    const onVisibility = () => (document.hidden ? timer.pause() : timer.resume());
+    window.addEventListener('pointerdown', touch);
+    window.addEventListener('keydown', touch);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pointerdown', touch);
+      window.removeEventListener('keydown', touch);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
 
   if (!entry) {
     return (
@@ -210,7 +230,12 @@ function UnitRunner({ unitId }: { unitId: string }) {
     try {
       audio.stop();
       recorder.clearRecording();
-      const durationMs = Math.max(5_000, Date.now() - startedAtRef.current);
+      // The dialogue and the writing credit their own minutes: the unit event only adds the rest.
+      const byStep = timerRef.current.byStep();
+      const activeMs = Object.values(byStep).reduce((sum, ms) => sum + ms, 0);
+      const dialogueMs = dialogue && outcome === 'completed' ? Math.max(30_000, byStep.dialogue ?? 0) : 0;
+      const productionMs = prodSubmitted ? (byStep.production ?? 0) : 0;
+      const unitOnlyMs = Math.max(0, activeMs - dialogueMs - productionMs);
 
       let enrolledIds: NodeId[] = [];
       let deferredIds: NodeId[] = [];
@@ -226,15 +251,17 @@ function UnitRunner({ unitId }: { unitId: string }) {
         await completeContentWithImplicitExposures({
           content: dialogue,
           mode: 'input',
-          durationMs: Math.max(60_000, Math.round(durationMs * 0.45)),
+          durationMs: dialogueMs,
           lookedUpNodeIds: lookedUpIds,
+          unitId: unit.id,
         });
       }
 
       await recordCourseUnitCompleted({
         unitId: unit.id,
-        durationMs: outcome === 'completed' ? durationMs : 0,
+        durationMs: outcome === 'completed' ? unitOnlyMs : 0,
         outcome,
+        timing: 'active',
         practiceScore:
           outcome === 'completed' && practiceTotal > 0 ? practiceCorrect / practiceTotal : undefined,
       });

@@ -404,6 +404,8 @@ describe('packages/core · SRS projection QA fixes (QA-02, QA-08, QA-19, QA-42, 
       sessionsCompleted: 1,
       standardSessionsCompleted: 0,
       sessionMinutes: 20,
+      rescueSessionsCompleted: 1,
+      bySource: { course: 0, review: 0, practice: 0, writing: 0, external: 0 },
     });
 
     // Completing a standard session on Dec 8 extends streak to 4
