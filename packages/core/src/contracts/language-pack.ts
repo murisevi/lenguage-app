@@ -7,6 +7,7 @@ import type {
   GrammarNote,
   KnowledgeNode,
   LanguageId,
+  Mission,
   NodeEdge,
   OrthographyHint,
   PhonologicalContrast,
@@ -133,6 +134,8 @@ export interface LanguagePack {
   /** Short notes for proper names used in the course content (e.g. «København» → «Copenhague»). */
   readonly properNames?: Readonly<Record<string, string>>;
   readonly milestones: ProficiencyMilestone[];
+  /** Real-life situations practised over a week and checked with unseen variants and voices. */
+  readonly missions?: Mission[];
   readonly listeningLab?: {
     dictation: DictationItem[];
     numberModes: NumberListeningMode[];

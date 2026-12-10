@@ -203,6 +203,19 @@ export const LearningEventSchema = z.discriminatedUnion('kind', [
       timing: z.literal('active').optional(),
     }),
   }),
+  BaseEventSchema.extend({
+    kind: z.literal('mission_attempt'),
+    payload: z.object({
+      missionId: z.string().min(1).max(120),
+      variantId: z.string().min(1).max(120),
+      phase: z.enum(['baseline', 'practice', 'day7', 'day14']),
+      questionId: z.string().min(1).max(120),
+      correct: z.boolean(),
+      replays: z.number().int().nonnegative(),
+      usedTranscript: z.boolean(),
+      durationMs: z.number().nonnegative(),
+    }),
+  }),
 ]);
 
 export const SyncPushRequestSchema = z.object({

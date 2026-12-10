@@ -183,3 +183,67 @@ describe('coverage without assessable words (1.3)', () => {
     expect(report.figureTokens).toBe(1);
   });
 });
+
+describe('missions with reserved check material (2.1)', () => {
+  const variant = (id: string, voiceId: string) => ({
+    id,
+    voiceId,
+    lines: [{ speaker: 'clerk' as const, text: 'Hej', translationEs: 'Hola' }],
+    questions: [
+      { id: 'q1', promptEs: '?', options: ['a', 'b'], correctIndex: 0, skill: 'gist' as const },
+      { id: 'q2', promptEs: '?', options: ['a', 'b'], correctIndex: 1, skill: 'number' as const },
+    ],
+  });
+  const mission: import('../src/index.ts').Mission = {
+    id: 'bakery',
+    titleEs: 'Panadería',
+    situationEs: '',
+    goalEs: '',
+    voices: [],
+    variants: ['b1', 'p1', 'p2', 'd7', 'd14'].map((id) => variant(id, id.startsWith('p') ? 'F1' : 'F2')),
+    schedule: { baseline: ['b1'], practice: ['p1', 'p2', 'd7'], day7: ['d7'], day14: ['d14'] },
+  };
+  const answer = (createdAt: string, phase: import('../src/index.ts').MissionPhase, variantId: string, questionId: string, correct: boolean, usedTranscript = false): LearningEvent => ({
+    ...at(createdAt),
+    kind: 'mission_attempt',
+    payload: { missionId: 'bakery', variantId, phase, questionId, correct, replays: 0, usedTranscript, durationMs: 20_000 },
+  });
+
+  test('starts with the baseline and practice never offers reserved variants', async () => {
+    const { getMissionState } = await import('../src/index.ts');
+    const fresh = getMissionState(mission, [], NOW, 0);
+    expect(fresh.phaseDue).toBe('baseline');
+    expect(fresh.pendingCheckVariantIds).toEqual(['b1']);
+    expect(fresh.practiceVariantIds).toEqual(['p1', 'p2']);
+  });
+
+  test('day 7 opens seven local days after the baseline, then day 14', async () => {
+    const { getMissionState } = await import('../src/index.ts');
+    const events = [
+      answer('2026-12-01T09:00:00Z', 'baseline', 'b1', 'q1', true),
+      answer('2026-12-01T09:00:10Z', 'baseline', 'b1', 'q2', false),
+      answer('2026-12-03T09:00:00Z', 'practice', 'p1', 'q1', true),
+    ];
+    const day6 = getMissionState(mission, events, new Date('2026-12-07T12:00:00Z'), 0);
+    expect(day6.phaseDue).toBe('practice');
+    expect(day6.nextCheckOn).toBe('2026-12-08');
+    expect(day6.practiceVariantIds[0]).toBe('p2');
+    const day7 = getMissionState(mission, events, new Date('2026-12-08T12:00:00Z'), 0);
+    expect(day7.phaseDue).toBe('day7');
+    expect(day7.pendingCheckVariantIds).toEqual(['d7']);
+
+    const afterDay7 = [...events, answer('2026-12-08T12:00:00Z', 'day7', 'd7', 'q1', true), answer('2026-12-08T12:00:10Z', 'day7', 'd7', 'q2', true)];
+    expect(getMissionState(mission, afterDay7, new Date('2026-12-10T12:00:00Z'), 0)).toMatchObject({ phaseDue: 'practice', nextCheckOn: '2026-12-15' });
+    expect(getMissionState(mission, afterDay7, new Date('2026-12-15T12:00:00Z'), 0).phaseDue).toBe('day14');
+  });
+
+  test('results count only the first answer, and only when given without the transcript', async () => {
+    const { getMissionState } = await import('../src/index.ts');
+    const state = getMissionState(mission, [
+      answer('2026-12-01T09:00:00Z', 'baseline', 'b1', 'q1', true, true),
+      answer('2026-12-01T09:00:10Z', 'baseline', 'b1', 'q2', false),
+      answer('2026-12-01T09:00:20Z', 'baseline', 'b1', 'q2', true),
+    ], NOW, 0);
+    expect(state.results.baseline).toEqual({ attempts: 2, firstTryCorrect: 0 });
+  });
+});

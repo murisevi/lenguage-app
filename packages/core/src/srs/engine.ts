@@ -619,6 +619,12 @@ export function projectLearnerState(
         break;
       }
 
+      case 'mission_attempt': {
+        const mins = Math.min(Math.max(event.payload.durationMs / MS_PER_MINUTE, 0.1), 5);
+        creditMinutes(eventMs, dayNum, 'input', mins, 'practice');
+        break;
+      }
+
       case 'course_unit_completed': {
         const { unitId, durationMs, outcome, practiceScore, timing } = event.payload;
         completedUnitIds.add(unitId);

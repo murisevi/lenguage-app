@@ -255,6 +255,54 @@ export interface CourseModule {
 }
 
 // ============================================================================
+// Missions: a real-life situation practised during a week, checked with unseen material
+// ============================================================================
+
+export interface MissionVoice {
+  id: string;
+  labelEs: string;
+  /** Synthetic voices stand in until human recordings are available. */
+  kind: 'synthetic' | 'human';
+  credit?: string;
+}
+
+export interface MissionLine {
+  speaker: 'clerk' | 'customer';
+  text: string;
+  translationEs: string;
+  audioUrl?: string;
+}
+
+export interface MissionQuestion {
+  id: string;
+  promptEs: string;
+  options: string[];
+  correctIndex: number;
+  /** gist: what happened · number: a price or amount · repair: a correction or change of plan. */
+  skill: 'gist' | 'number' | 'repair';
+}
+
+export interface MissionVariant {
+  id: string;
+  voiceId: string;
+  lines: MissionLine[];
+  questions: MissionQuestion[];
+}
+
+export type MissionPhase = 'baseline' | 'practice' | 'day7' | 'day14';
+
+export interface Mission {
+  id: string;
+  titleEs: string;
+  situationEs: string;
+  goalEs: string;
+  voices: MissionVoice[];
+  variants: MissionVariant[];
+  /** Variant ids per phase. Baseline, day 7 and day 14 variants are never used for practice. */
+  schedule: Record<MissionPhase, string[]>;
+}
+
+// ============================================================================
 // Event Sourcing: Immutable Append-Only Learning Events
 // ============================================================================
 
@@ -468,6 +516,23 @@ export type UnitStatus = 'skipped' | 'practiced' | 'demonstrated';
 /** Where the minutes of a day came from. */
 export type ActivitySource = 'course' | 'review' | 'practice' | 'writing' | 'external';
 
+/** One answered question of a mission conversation. */
+export interface MissionAttemptEvent extends BaseLearningEvent {
+  kind: 'mission_attempt';
+  payload: {
+    missionId: string;
+    variantId: string;
+    phase: MissionPhase;
+    questionId: string;
+    correct: boolean;
+    /** Times the conversation was played beyond the first. */
+    replays: number;
+    /** The learner looked at the transcript before answering. */
+    usedTranscript: boolean;
+    durationMs: number;
+  };
+}
+
 export type LearningEvent =
   | CardEnrolledEvent
   | RecallReviewEvent
@@ -484,7 +549,8 @@ export type LearningEvent =
   | NumberDrillAttemptEvent
   | PreferencesUpdatedEvent
   | SessionCompletedEvent
-  | CourseUnitCompletedEvent;
+  | CourseUnitCompletedEvent
+  | MissionAttemptEvent;
 
 // ============================================================================
 // Learner Preferences & Projections
