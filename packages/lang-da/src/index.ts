@@ -15,3 +15,4 @@ export {
 } from './numbers/base20.ts';
 export { DANISH_A0_NODES, DANISH_A0_EDGES, DANISH_SEED_PROPER_NAMES } from './seed/a0-pack.ts';
 export { DANISH_MISSIONS, collectDanishMissionAudioClips, danishSpokenText } from './missions/bakery.ts';
+export { DANISH_CLIP_CREDITS, findClipCredit, type ClipCredit } from './editorial/clips.ts';

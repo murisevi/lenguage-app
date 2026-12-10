@@ -2,6 +2,7 @@ import { HelpCircle, Sparkles } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { TutorExplanation } from '@lenguage/core';
 import { localDb } from '../db/localDb.ts';
+import { readDisplayPrefs } from '../state/displayPrefs.ts';
 import { useLearner } from '../state/LearnerProvider.tsx';
 import { requestTutorExplanation } from '../sync/syncEngine.ts';
 
@@ -20,6 +21,7 @@ export function TutorPanel({ sentence, translationEs, focus, focusNodeId }: Tuto
   const [slow, setSlow] = useState(false);
   const [offlineNote, setOfflineNote] = useState(false);
   const loadingRef = useRef(false);
+  const correctionMode = readDisplayPrefs().correctionMode;
 
   const ask = async () => {
     if (loadingRef.current) return;
@@ -27,6 +29,12 @@ export function TutorPanel({ sentence, translationEs, focus, focusNodeId }: Tuto
     setLoading(true);
     setSlow(false);
     try {
+      if (correctionMode === 'local_only') {
+        const local = pack.explainInContext?.({ sentence, focus, focusNodeId, translationEs });
+        setAnswer(local ? { ...local, provider: 'local_heuristic' } : null);
+        setOfflineNote(false);
+        return;
+      }
       const key = `${pack.id}|${sentence}|${focus.toLowerCase()}`;
       const cached = await localDb.tutorAnswers.get(key);
       if (cached) {
@@ -79,6 +87,11 @@ export function TutorPanel({ sentence, translationEs, focus, focusNodeId }: Tuto
             {loading ? <Sparkles className="h-3.5 w-3.5 animate-pulse" /> : <HelpCircle className="h-3.5 w-3.5" />}
             {loading ? (slow ? 'Tardando más de lo normal…' : 'Pensando…') : <>¿Por qué aquí dice «<span lang={pack.id}>{focus}</span>»?</>}
           </button>
+          <p className="mt-1.5 text-[11px] text-[var(--muted)]">
+            {correctionMode === 'local_only'
+              ? 'Modo «Solo local»: se explica con las notas del curso sin salir del dispositivo.'
+              : 'Se enviará la frase al servidor de Klang para explicarla (o activa «Solo local» en Progreso).'}
+          </p>
           {loading && slow && (
             <p className="mt-1.5 text-[11px] text-[var(--muted)]">
               Tardando más de lo normal… si no llega a tiempo, mostraremos la explicación local.

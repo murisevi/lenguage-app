@@ -42,6 +42,7 @@ import {
 import { danishPack } from '@lenguage/lang-da';
 import { recordedPairs } from '../audio/minimalPairs.ts';
 import { PlaybackSpeedProvider } from '../audio/PlaybackSpeedProvider.tsx';
+import { readDisplayPrefs } from './displayPrefs.ts';
 import {
   clearQuarantinedEvent,
   getOrCreateDeviceId,
@@ -617,6 +618,25 @@ export function LearnerProvider({ children }: { children: ReactNode }) {
       });
       inFlight.current.add(submissionId);
       try {
+        const displayPrefs = readDisplayPrefs();
+        if (displayPrefs.correctionMode === 'local_only' && pack.reviewWriting) {
+          const local = pack.reviewWriting(responseText);
+          const feedback: WritingFeedback = {
+            correctedText: local.correctedText,
+            explanation:
+              local.explanation ??
+              (local.issues.length > 0
+                ? 'Revisión local con las reglas básicas del curso (modo «Solo local» activo).'
+                : 'Sin errores detectados por las reglas básicas locales.'),
+            isCorrect: local.issues.length === 0,
+            issues: local.issues,
+            reinforceNodeIds: [],
+            grammarNoteIds: local.grammarNoteIds,
+            provider: 'local_heuristic',
+          };
+          await appendEvent({ kind: 'production_feedback', payload: { submissionId, feedback } });
+          return { submissionId, feedback };
+        }
         const content = contentId ? latest.current.allContents.find((item) => item.id === contentId) : undefined;
         const feedback = await requestWritingFeedback(
           {

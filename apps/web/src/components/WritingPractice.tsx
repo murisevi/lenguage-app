@@ -2,6 +2,7 @@ import { AlertCircle, CloudOff, Plus, Send, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { makeCardKey, type WritingFeedback, type WritingIssueKind } from '@lenguage/core';
 import { useLearner } from '../state/LearnerProvider.tsx';
+import { readDisplayPrefs } from '../state/displayPrefs.ts';
 import { buildShareableTask } from '../state/shareTask.ts';
 import { RewriteFromMemory } from './RewriteFromMemory.tsx';
 
@@ -342,6 +343,7 @@ export function WritingPractice({
   }
 
   const hasScaffold = Boolean((starterFrames && starterFrames.length > 0) || (wordBank && wordBank.length > 0));
+  const correctionMode = readDisplayPrefs().correctionMode;
 
   return (
     <form onSubmit={(event) => void submit(event)} className="flex flex-col gap-2.5">
@@ -455,6 +457,11 @@ export function WritingPractice({
           {sending ? 'Revisando…' : 'Comprobar ahora'}
         </button>
       </div>
+      <p className="text-[11px] text-[var(--muted)]">
+        {correctionMode === 'local_only'
+          ? 'Modo «Solo local»: se revisa en este dispositivo sin enviar tu texto al servidor.'
+          : 'Se enviará al servidor de Klang para corrección (puedes elegir «Solo local» en Progreso).'}
+      </p>
     </form>
   );
 }

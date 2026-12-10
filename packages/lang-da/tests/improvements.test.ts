@@ -158,3 +158,34 @@ describe('lang-da · exam tasks by skill (13.1)', () => {
     }
   });
 });
+
+describe('lang-da · editorial clip credits coverage (15.2)', () => {
+  test('every bundled audio URL in danishPack matches a ClipCredit entry', async () => {
+    const { findClipCredit, collectDanishCourseAudioClips, collectDanishMissionAudioClips } = await import('../src/index.ts');
+    const urls = new Set<string>();
+    for (const node of danishPack.nodes) if (node.audioUrl) urls.add(node.audioUrl);
+    for (const c of danishPack.seedContents) {
+      for (const s of c.sentences) {
+        if (s.audioUrl) urls.add(s.audioUrl);
+        if (s.slowAudioUrl) urls.add(s.slowAudioUrl);
+      }
+    }
+    for (const clip of collectDanishCourseAudioClips()) urls.add(clip.url);
+    for (const clip of collectDanishMissionAudioClips()) urls.add(clip.url);
+    if (danishPack.firstTask?.audioUrl) urls.add(danishPack.firstTask.audioUrl);
+    for (const contrast of danishPack.contrasts) {
+      for (const pair of contrast.pairs) {
+        for (const sp of pair.speakers) {
+          if (sp.audioUrlA) urls.add(sp.audioUrlA);
+          if (sp.audioUrlB) urls.add(sp.audioUrlB);
+        }
+      }
+    }
+    expect(urls.size).toBeGreaterThan(100);
+    for (const url of urls) {
+      const credit = findClipCredit(url);
+      expect(credit).toBeDefined();
+      expect(credit!.license.length).toBeGreaterThan(0);
+    }
+  });
+});

@@ -686,6 +686,19 @@ export interface TutorObservationEvent extends BaseLearningEvent {
   };
 }
 
+export type ContentIssueKind = 'audio_mismatch' | 'translation' | 'other';
+
+/** Learner-reported editorial issue in a dialogue, audio clip, or translation. */
+export interface ContentIssueReportedEvent extends BaseLearningEvent {
+  kind: 'content_issue_reported';
+  payload: {
+    contentId: ContentId;
+    sentenceId?: string;
+    kind: ContentIssueKind;
+    note?: string;
+  };
+}
+
 export type LearningEvent =
   | CardEnrolledEvent
   | RecallReviewEvent
@@ -712,7 +725,8 @@ export type LearningEvent =
   | SentenceSavedEvent
   | FieldLogEvent
   | ExamTaskAttemptEvent
-  | TutorObservationEvent;
+  | TutorObservationEvent
+  | ContentIssueReportedEvent;
 
 // ============================================================================
 // Learner Preferences & Projections
@@ -906,6 +920,15 @@ export interface LearnerProjection {
     taskId: string;
     noteEs: string;
     from: string;
+    createdAt: string;
+  }[];
+  /** Editorial issues reported by the learner, newest first. */
+  reportedIssues: {
+    eventId: EventId;
+    contentId: ContentId;
+    sentenceId?: string;
+    kind: ContentIssueKind;
+    note?: string;
     createdAt: string;
   }[];
 }

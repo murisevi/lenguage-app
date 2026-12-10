@@ -116,6 +116,9 @@ function ReaderContent({ contentId }: { contentId: string }) {
   const [gistAnswers, setGistAnswers] = useState<Record<string, number>>({});
   const [gistReported, setGistReported] = useState<number | null>(null);
   const [activeCollection, setActiveCollection] = useState('Favoritas');
+  const [issueKind, setIssueKind] = useState<'audio_mismatch' | 'translation' | 'other'>('audio_mismatch');
+  const [issueNote, setIssueNote] = useState('');
+  const [issueSaved, setIssueSaved] = useState(false);
   const [preferSlowRecording, setPreferSlowRecording] = useState(false);
   const [hideText, setHideText] = useState(false);
   const [revealedSentenceIds, setRevealedSentenceIds] = useState<Set<string>>(new Set());
@@ -1036,6 +1039,75 @@ function ReaderContent({ contentId }: { contentId: string }) {
               prompt={content.reflectionPromptEs ?? `Escribe 1–2 frases sobre «${content.title}».`}
             />
           </section>
+
+          {/* Editorial content issue report (15.2) */}
+          <details className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 text-xs">
+            <summary className="cursor-pointer font-bold text-[var(--muted)] hover:text-[var(--ink)]">
+              Avisar de un error en el audio o la traducción
+            </summary>
+            <form
+              className="mt-3 flex flex-col gap-2.5"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                await appendEvent({
+                  kind: 'content_issue_reported',
+                  payload: {
+                    contentId: content.id,
+                    sentenceId: content.sentences[activeIdx]?.id,
+                    kind: issueKind,
+                    ...(issueNote.trim() ? { note: issueNote.trim() } : {}),
+                  },
+                });
+                setIssueNote('');
+                setIssueSaved(true);
+              }}
+            >
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Tipo de aviso">
+                {([
+                  { id: 'audio_mismatch', label: 'Audio distinto al texto' },
+                  { id: 'translation', label: 'Traducción rara' },
+                  { id: 'other', label: 'Otro error' },
+                ] as const).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={issueKind === opt.id}
+                    onClick={() => {
+                      setIssueKind(opt.id);
+                      setIssueSaved(false);
+                    }}
+                    className={`min-h-11 rounded-full border px-3 font-bold ${
+                      issueKind === opt.id
+                        ? 'border-[var(--ink)] bg-[var(--ink)] text-white'
+                        : 'border-[var(--border)] bg-[var(--bg)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="text"
+                maxLength={600}
+                value={issueNote}
+                onChange={(e) => {
+                  setIssueNote(e.target.value);
+                  setIssueSaved(false);
+                }}
+                placeholder="Detalle opcional (se asocia a la frase activa)…"
+                className="h-11 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-sm"
+              />
+              <div className="flex items-center gap-3">
+                <button
+                  type="submit"
+                  className="inline-flex min-h-11 items-center rounded-full bg-[var(--ink)] px-4 font-bold text-white"
+                >
+                  Guardar aviso
+                </button>
+                {issueSaved && <span role="status" className="font-semibold text-[var(--ink)]">Aviso guardado.</span>}
+              </div>
+            </form>
+          </details>
         </div>
 
         {/* Desktop Side Panel / Mobile Bottom Sheet */}

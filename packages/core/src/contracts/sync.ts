@@ -303,6 +303,15 @@ export const LearningEventSchema = z.discriminatedUnion('kind', [
       from: z.string().min(1).max(120),
     }),
   }),
+  BaseEventSchema.extend({
+    kind: z.literal('content_issue_reported'),
+    payload: z.object({
+      contentId: z.string().min(1).max(120),
+      sentenceId: z.string().max(160).optional(),
+      kind: z.enum(['audio_mismatch', 'translation', 'other']),
+      note: z.string().max(600).optional(),
+    }),
+  }),
 ]);
 
 export const SyncPushRequestSchema = z.object({
