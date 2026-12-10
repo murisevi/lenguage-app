@@ -432,6 +432,23 @@ export interface ProductionSubmissionEvent extends BaseLearningEvent {
     durationMs: number;
     /** Plain-text feedback stored by clients before structured feedback existed. */
     feedbackText?: string;
+    /** Submission whose corrected issue this new sentence practises again, a few days later. */
+    followUpOf?: EventId;
+    /** Issue kind practised in a follow-up sentence. */
+    focusKind?: WritingIssueKind;
+  };
+}
+
+/** The learner rewrote a corrected sentence from memory, without looking at the correction. */
+export interface ProductionRewriteEvent extends BaseLearningEvent {
+  kind: 'production_rewrite';
+  payload: {
+    submissionId: EventId;
+    text: string;
+    matchesCorrection: boolean;
+    /** Graded hints opened before writing (0–3). */
+    hintsUsed: number;
+    durationMs?: number;
   };
 }
 
@@ -562,6 +579,7 @@ export type LearningEvent =
   | ContentCompletedEvent
   | ProductionSubmissionEvent
   | ProductionFeedbackEvent
+  | ProductionRewriteEvent
   | NodeAnnotatedEvent
   | ExternalInputEvent
   | NumberDrillAttemptEvent
@@ -760,4 +778,8 @@ export interface ProductionSubmissionView {
   feedback?: WritingFeedback;
   /** `pending` means it still needs a correction (written offline or the request failed). */
   status: 'pending' | 'ready';
+  followUpOf?: EventId;
+  focusKind?: WritingIssueKind;
+  /** Rewrites from memory, oldest first. */
+  rewrites: { text: string; matchesCorrection: boolean; hintsUsed: number; createdAt: string }[];
 }

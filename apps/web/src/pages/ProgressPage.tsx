@@ -1,3 +1,4 @@
+import { Link } from '@tanstack/react-router';
 import {
   AlertTriangle,
   CalendarDays,
@@ -611,7 +612,10 @@ export function ProgressPage() {
           )}
         </div>
         <p className="mt-1 text-xs text-[var(--muted)]">
-          {INTEGER_FORMATTER.format(projection.productionSubmissions.length)} respuestas escritas. Las que escribes sin conexión se corrigen solas al reconectar.
+          {INTEGER_FORMATTER.format(projection.productionSubmissions.length)} respuestas escritas. Las que escribes sin conexión se corrigen solas al reconectar.{' '}
+          <Link to="/write" search={{}} className="font-bold text-[var(--ink)] underline">
+            Frases para fijar correcciones
+          </Link>
         </p>
         {recentWriting.length > 0 && (
           <ul className="mt-3 divide-y divide-[var(--border)]">

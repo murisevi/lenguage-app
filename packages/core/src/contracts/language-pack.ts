@@ -12,6 +12,7 @@ import type {
   OrthographyHint,
   PhonologicalContrast,
   WritingIssue,
+  WritingIssueKind,
 } from '../domain/types.ts';
 
 export interface LanguageThemeTokens {
@@ -157,5 +158,9 @@ export interface LanguagePack {
   tokenizeSentence(text: string): ContentToken[];
   tokenizeImportedText(title: string, rawText: string, options?: ImportTextOptions): ContentItem;
   reviewWriting?(response: string): LocalWritingReview;
+  /** Graded hints for one kind of writing issue: rule, then pattern, then a worked example. */
+  writingHints?(kind: WritingIssueKind): string[];
+  /** New prompts (in Spanish) that make the learner use again what a correction fixed. */
+  readonly transferPromptsEs?: Partial<Record<WritingIssueKind, string[]>>;
   explainInContext?(input: ContextExplanationInput): ContextExplanation;
 }

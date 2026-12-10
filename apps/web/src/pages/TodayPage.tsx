@@ -20,6 +20,7 @@ import { TodayActionCard } from '../components/TodayActionCard.tsx';
 import { WeeklyGoalCard } from '../components/WeeklyGoalCard.tsx';
 import { readAvailableMinutes, readStudyContext, saveAvailableMinutes, saveStudyContext } from '../state/studyContext.ts';
 import { useLearner } from '../state/LearnerProvider.tsx';
+import { buildTodayExtras } from '../state/todayExtras.ts';
 import type { SyncState } from '../sync/syncEngine.ts';
 
 const SESSION_PROGRESS_KEY = 'klang:session-progress:v1';
@@ -131,6 +132,7 @@ export function TodayPage() {
         context: studyContext,
         dueCount: rescuePlan.dueCount,
         sessionMinutes: sessionPlan.totalMinutes,
+        extras: buildTodayExtras(pack, projection, now),
       }),
     [pack, projection, events, now, availableMinutes, studyContext, rescuePlan.dueCount, sessionPlan.totalMinutes]
   );

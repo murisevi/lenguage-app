@@ -12,3 +12,4 @@ export * from './planner/habit.ts';
 export * from './planner/missions.ts';
 export * from './planner/today.ts';
 export * from './planner/placement.ts';
+export * from './planner/writingFollowUp.ts';

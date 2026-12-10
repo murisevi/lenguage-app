@@ -22,6 +22,7 @@ import {
   type MasteryLevelCounts,
   type NodeId,
   type NodeProgress,
+  type ProductionSubmissionView,
   type SrsCardState,
   type SrsSkill,
   type Strand,
@@ -260,6 +261,7 @@ export function projectLearnerState(
     fluency: 0,
   };
   const productionSubmissions: LearnerProjection['productionSubmissions'] = [];
+  const rewritesBySubmission = new Map<string, ProductionSubmissionView['rewrites']>();
   const feedbackBySubmission = new Map<string, WritingFeedback>();
   const customNodes: LearnerProjection['customNodes'] = new Map();
   const unitProgress: LearnerProjection['unitProgress'] = new Map();
@@ -578,7 +580,7 @@ export function projectLearnerState(
       }
 
       case 'production_submission': {
-        const { contentId, prompt, responseText, durationMs, feedbackText } = event.payload;
+        const { contentId, prompt, responseText, durationMs, feedbackText, followUpOf, focusKind } = event.payload;
         productionSubmissions.push({
           eventId: event.eventId,
           createdAt: event.createdAt,
@@ -589,6 +591,9 @@ export function projectLearnerState(
           durationMs,
           feedbackText,
           status: feedbackText ? 'ready' : 'pending',
+          ...(followUpOf ? { followUpOf } : {}),
+          ...(focusKind ? { focusKind } : {}),
+          rewrites: [],
         });
         const mins = Math.min(Math.max(durationMs / MS_PER_MINUTE, 0.5), 45);
         creditMinutes(eventMs, dayNum, 'output', mins, 'writing', event.deviceId);
@@ -598,6 +603,18 @@ export function projectLearnerState(
       case 'production_feedback': {
         // Later corrections replace earlier ones (events are sorted by time).
         feedbackBySubmission.set(event.payload.submissionId, event.payload.feedback);
+        break;
+      }
+
+      case 'production_rewrite': {
+        const { submissionId, text, matchesCorrection, hintsUsed, durationMs } = event.payload;
+        const list = rewritesBySubmission.get(submissionId) ?? [];
+        list.push({ text, matchesCorrection, hintsUsed, createdAt: event.createdAt });
+        rewritesBySubmission.set(submissionId, list);
+        if (durationMs) {
+          const mins = Math.min(Math.max(durationMs / MS_PER_MINUTE, 0.2), 15);
+          creditMinutes(eventMs, dayNum, 'output', mins, 'writing', event.deviceId);
+        }
         break;
       }
 
@@ -691,6 +708,7 @@ export function projectLearnerState(
       submission.feedback = feedback;
       submission.status = 'ready';
     }
+    submission.rewrites = rewritesBySubmission.get(submission.eventId) ?? [];
   }
 
   // Finalize node mastery statuses and level counts from cards + overrides

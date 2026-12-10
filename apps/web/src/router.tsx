@@ -19,6 +19,7 @@ import { ReviewPage } from './pages/ReviewPage.tsx';
 import { VocabularyPage } from './pages/VocabularyPage.tsx';
 import { TodayPage } from './pages/TodayPage.tsx';
 import { UnitPage } from './pages/UnitPage.tsx';
+import { WritingPage } from './pages/WritingPage.tsx';
 
 function NotFoundPage() {
   return (
@@ -121,6 +122,14 @@ const placementRoute = createRoute({
   component: PlacementPage,
 });
 
+const writeRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/write',
+  validateSearch: (search: Record<string, unknown>): { followUp?: string } =>
+    typeof search.followUp === 'string' && search.followUp ? { followUp: search.followUp } : {},
+  component: WritingPage,
+});
+
 const sessionRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/session',
@@ -147,6 +156,7 @@ const routeTree = rootRoute.addChildren([
   readerRoute,
   earRoute,
   missionRoute,
+  writeRoute,
   welcomeRoute,
   placementRoute,
   sessionRoute,

@@ -69,3 +69,24 @@ describe('lang-da · bakery mission (2.2)', () => {
     expect(danishSpokenText('Der er 1 tilbage.')).toBe('Der er én tilbage.');
   });
 });
+
+describe('lang-da · writing hints and transfer prompts (6.1)', () => {
+  test('three graded hints for every issue kind, none empty', () => {
+    for (const kind of ['word_order', 'gender', 'inflection', 'spelling', 'vocabulary', 'naturalness', 'other'] as const) {
+      const hints = danishPack.writingHints!(kind);
+      expect(hints).toHaveLength(3);
+      for (const hint of hints) expect(hint.length).toBeGreaterThan(10);
+    }
+  });
+
+  test('every rule kind that triggers a follow-up has transfer prompts', () => {
+    for (const kind of ['word_order', 'gender', 'inflection'] as const) {
+      expect(danishPack.transferPromptsEs?.[kind]?.length ?? 0).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  test('the local review flags the V2 error the word-order hints explain', () => {
+    const review = danishPack.reviewWriting!('I dag jeg cykler.');
+    expect(review.issues.some((issue) => issue.kind === 'word_order')).toBe(true);
+  });
+});

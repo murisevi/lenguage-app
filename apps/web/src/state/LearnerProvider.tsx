@@ -37,6 +37,7 @@ import {
   type SrsSkill,
   type SyncedPreferences,
   type WritingFeedback,
+  type WritingIssueKind,
 } from '@lenguage/core';
 import { danishPack } from '@lenguage/lang-da';
 import { recordedPairs } from '../audio/minimalPairs.ts';
@@ -83,6 +84,9 @@ export interface WritingSubmissionInput {
   durationMs: number;
   /** Invoked once if correction takes longer than usual (QA-23). */
   onSlow?: () => void;
+  /** Set when the sentence practises again an issue corrected days before. */
+  followUpOf?: string;
+  focusKind?: WritingIssueKind;
 }
 
 export interface WritingSubmissionResult {
@@ -599,10 +603,17 @@ export function LearnerProvider({ children }: { children: ReactNode }) {
   }, [appendEvent, isQueuedHere, pack.id]);
 
   const submitWriting = useCallback(
-    async ({ prompt, responseText, contentId, durationMs, onSlow }: WritingSubmissionInput): Promise<WritingSubmissionResult> => {
+    async ({ prompt, responseText, contentId, durationMs, onSlow, followUpOf, focusKind }: WritingSubmissionInput): Promise<WritingSubmissionResult> => {
       const submissionId = await appendEvent({
         kind: 'production_submission',
-        payload: { contentId, prompt, responseText, durationMs: Math.max(0, Math.round(durationMs)) },
+        payload: {
+          contentId,
+          prompt,
+          responseText,
+          durationMs: Math.max(0, Math.round(durationMs)),
+          ...(followUpOf ? { followUpOf } : {}),
+          ...(focusKind ? { focusKind } : {}),
+        },
       });
       inFlight.current.add(submissionId);
       try {

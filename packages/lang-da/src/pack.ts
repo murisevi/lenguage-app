@@ -11,6 +11,7 @@ import { DANISH_GRAMMAR_NOTES } from './grammar/notes.ts';
 import { explainDanishInContext } from './grammar/tutor.ts';
 import { buildDanishImportedContent } from './import/text.ts';
 import { DANISH_MISSIONS } from './missions/bakery.ts';
+import { DANISH_TRANSFER_PROMPTS_ES, danishWritingHints } from './production/hints.ts';
 import { DANISH_FIRST_TASK } from './onboarding.ts';
 import { tokenizeDanishSentence } from './lexicon.ts';
 import { reviewDanishWriting } from './production/review.ts';
@@ -110,6 +111,7 @@ export const danishPack: LanguagePack = {
   courseTokenAudioUrl: danishCourseTokenAudioUrl,
   missions: DANISH_MISSIONS,
   firstTask: DANISH_FIRST_TASK,
+  transferPromptsEs: DANISH_TRANSFER_PROMPTS_ES,
   listeningLab: {
     dictation: buildDanishDictation(seedContents),
     numberModes: DANISH_NUMBER_MODES,
@@ -248,6 +250,10 @@ export const danishPack: LanguagePack = {
 
   reviewWriting(response: string) {
     return reviewDanishWriting(response);
+  },
+
+  writingHints(kind) {
+    return danishWritingHints(kind);
   },
 
   explainInContext(input) {

@@ -32,8 +32,10 @@ export const MAX_PUSH_EVENTS = 500;
 /** Default and maximum page size of `GET /api/sync/pull`. */
 export const MAX_PULL_EVENTS = 1000;
 
+export const WritingIssueKindSchema = z.enum(['word_order', 'gender', 'inflection', 'spelling', 'vocabulary', 'naturalness', 'other']);
+
 export const WritingIssueSchema = z.object({
-  kind: z.enum(['word_order', 'gender', 'inflection', 'spelling', 'vocabulary', 'naturalness', 'other']),
+  kind: WritingIssueKindSchema,
   original: z.string().max(400),
   correction: z.string().max(400),
   noteEs: z.string().max(600),
@@ -168,6 +170,8 @@ export const LearningEventSchema = z.discriminatedUnion('kind', [
       responseText: z.string().min(1),
       durationMs: z.number().nonnegative(),
       feedbackText: z.string().optional(),
+      followUpOf: z.string().min(8).optional(),
+      focusKind: WritingIssueKindSchema.optional(),
     }),
   }),
   BaseEventSchema.extend({
@@ -226,6 +230,16 @@ export const LearningEventSchema = z.discriminatedUnion('kind', [
       sentenceIdx: z.number().int().nonnegative().optional(),
       draft: z.string().max(2000).optional(),
       activeMs: z.number().nonnegative(),
+    }),
+  }),
+  BaseEventSchema.extend({
+    kind: z.literal('production_rewrite'),
+    payload: z.object({
+      submissionId: z.string().min(8),
+      text: z.string().min(1).max(2000),
+      matchesCorrection: z.boolean(),
+      hintsUsed: z.number().int().min(0).max(3),
+      durationMs: z.number().nonnegative().optional(),
     }),
   }),
 ]);

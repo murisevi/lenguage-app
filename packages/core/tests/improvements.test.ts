@@ -358,3 +358,82 @@ describe('optional placement check (4.2)', () => {
     expect(placementResult(pack, items, {}).map((r) => r.suggest)).toEqual(['start_here', 'later', 'later']);
   });
 });
+
+describe('writing: rewrite from memory and deferred sentence (6.1)', () => {
+  const v2Feedback = (correctedText: string, kinds: Array<'word_order' | 'spelling' | 'gender'>) => ({
+    correctedText,
+    explanation: 'Regla V2.',
+    isCorrect: false,
+    issues: kinds.map((kind) => ({ kind, original: 'jeg cykler', correction: 'cykler jeg', noteEs: 'El verbo va segundo.' })),
+    reinforceNodeIds: [],
+    grammarNoteIds: [],
+    provider: 'local_heuristic' as const,
+  });
+
+  test('a word-order correction schedules a new sentence three days later', async () => {
+    const { getWritingFollowUps } = await import('../src/index.ts');
+    const submission = { ...at('2026-12-07T10:00:00.000Z'), kind: 'production_submission' as const, payload: { prompt: 'p', responseText: 'I dag jeg cykler.', durationMs: 60_000 } };
+    const events: LearningEvent[] = [
+      submission,
+      { ...at('2026-12-07T10:00:05.000Z'), kind: 'production_feedback', payload: { submissionId: submission.eventId, feedback: v2Feedback('I dag cykler jeg.', ['word_order']) } },
+    ];
+    const pack = { transferPromptsEs: { word_order: ['Cuenta qué haces mañana empezando por «I morgen».'] } };
+    const scheduled = getWritingFollowUps(project(events, new Date('2026-12-09T12:00:00Z')), new Date('2026-12-09T12:00:00Z'), { pack, ...UTC });
+    expect(scheduled).toEqual([
+      expect.objectContaining({ submissionId: submission.eventId, focusKind: 'word_order', dueOn: '2026-12-10', status: 'scheduled', promptEs: 'Cuenta qué haces mañana empezando por «I morgen».' }),
+    ]);
+    expect(getWritingFollowUps(project(events), NOW, { pack, ...UTC })[0]!.status).toBe('due');
+  });
+
+  test('spelling alone does not schedule a follow-up', async () => {
+    const { getWritingFollowUps } = await import('../src/index.ts');
+    const submission = { ...at('2026-12-07T10:00:00.000Z'), kind: 'production_submission' as const, payload: { prompt: 'p', responseText: 'Jeg hedder Anna', durationMs: 60_000 } };
+    const state = project([
+      submission,
+      { ...at('2026-12-07T10:00:05.000Z'), kind: 'production_feedback', payload: { submissionId: submission.eventId, feedback: v2Feedback('Jeg hedder Ana.', ['spelling']) } },
+    ]);
+    expect(getWritingFollowUps(state, NOW, UTC)).toEqual([]);
+  });
+
+  test('the follow-up is done, and recurred when the same issue comes back', async () => {
+    const { getWritingFollowUps } = await import('../src/index.ts');
+    const original = { ...at('2026-12-06T10:00:00.000Z'), kind: 'production_submission' as const, payload: { prompt: 'p', responseText: 'I dag jeg cykler.', durationMs: 60_000 } };
+    const answer = {
+      ...at('2026-12-10T09:00:00.000Z'),
+      kind: 'production_submission' as const,
+      payload: { prompt: 'q', responseText: 'I morgen jeg spiser.', durationMs: 60_000, followUpOf: original.eventId, focusKind: 'word_order' as const },
+    };
+    const base: LearningEvent[] = [
+      original,
+      { ...at('2026-12-06T10:00:05.000Z'), kind: 'production_feedback', payload: { submissionId: original.eventId, feedback: v2Feedback('I dag cykler jeg.', ['word_order']) } },
+      answer,
+    ];
+    const pending = getWritingFollowUps(project(base), NOW, UTC).find((f) => f.submissionId === original.eventId)!;
+    expect(pending).toMatchObject({ status: 'done', answerId: answer.eventId });
+    expect(pending.recurred).toBeUndefined();
+
+    const recurred = [
+      ...base,
+      { ...at('2026-12-10T09:00:05.000Z'), kind: 'production_feedback' as const, payload: { submissionId: answer.eventId, feedback: v2Feedback('I morgen spiser jeg.', ['word_order']) } },
+    ];
+    const followUps = getWritingFollowUps(project(recurred), NOW, UTC);
+    expect(followUps.find((f) => f.submissionId === original.eventId)!.recurred).toBe(true);
+    // The recurring answer schedules its own follow-up.
+    expect(followUps.find((f) => f.submissionId === answer.eventId)).toMatchObject({ status: 'scheduled', dueOn: '2026-12-13' });
+  });
+
+  test('rewrites are projected on their submission and compared loosely', async () => {
+    const { matchesCorrection } = await import('../src/index.ts');
+    const submission = { ...at('2026-12-10T10:00:00.000Z'), kind: 'production_submission' as const, payload: { prompt: 'p', responseText: 'I dag jeg cykler.', durationMs: 60_000 } };
+    const state = project([
+      submission,
+      { ...at('2026-12-10T10:02:00.000Z'), kind: 'production_rewrite', payload: { submissionId: submission.eventId, text: 'i dag cykler jeg', matchesCorrection: true, hintsUsed: 1, durationMs: 40_000 } },
+    ]);
+    expect(state.productionSubmissions[0]!.rewrites).toEqual([
+      { text: 'i dag cykler jeg', matchesCorrection: true, hintsUsed: 1, createdAt: '2026-12-10T10:02:00.000Z' },
+    ]);
+    expect(state.activityByDay.get('2026-12-10')!.bySource.writing).toBeGreaterThan(1);
+    expect(matchesCorrection('i dag  cykler jeg', 'I dag cykler jeg.')).toBe(true);
+    expect(matchesCorrection('I dag jeg cykler.', 'I dag cykler jeg.')).toBe(false);
+  });
+});

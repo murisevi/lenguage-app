@@ -1,7 +1,8 @@
 import { AlertCircle, CloudOff, Plus, Send, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { makeCardKey, type WritingFeedback } from '@lenguage/core';
+import { makeCardKey, type WritingFeedback, type WritingIssueKind } from '@lenguage/core';
 import { useLearner } from '../state/LearnerProvider.tsx';
+import { RewriteFromMemory } from './RewriteFromMemory.tsx';
 
 const MAX_WRITING_LENGTH = 2000;
 
@@ -168,6 +169,9 @@ interface WritingPracticeProps {
   /** Draft restored from a saved position (another session or device). */
   initialText?: string;
   onDraftChange?: (text: string) => void;
+  /** Set when this sentence practises again an issue corrected days before. */
+  followUpOf?: string;
+  focusKind?: WritingIssueKind;
 }
 
 interface SentWritingState {
@@ -192,6 +196,8 @@ export function WritingPractice({
   onSubmitted,
   initialText,
   onDraftChange,
+  followUpOf,
+  focusKind,
 }: WritingPracticeProps) {
   const { pack, projection, submitWriting } = useLearner();
   const [text, setText] = useState(initialText ?? '');
@@ -204,6 +210,7 @@ export function WritingPractice({
   const [slow, setSlow] = useState(false);
   const [sent, setSent] = useState<SentWritingState | null>(null);
   const [showScaffold, setShowScaffold] = useState(true);
+  const [rewriting, setRewriting] = useState(false);
   const startedAt = useRef<number | null>(null);
   const sendingRef = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -243,6 +250,8 @@ export function WritingPractice({
         contentId,
         durationMs: Math.min(45 * 60_000, Math.max(15_000, elapsed)),
         onSlow: () => setSlow(true),
+        followUpOf,
+        focusKind,
       });
       setSent({ ...result, responseText });
       if (!result.isClientError) {
@@ -260,7 +269,12 @@ export function WritingPractice({
       <div className="flex flex-col gap-3">
         <p lang={pack.id} className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3 text-sm">{sent.responseText}</p>
         {feedback ? (
-          <FeedbackCard feedback={feedback} responseText={sent.responseText} />
+          <>
+            {!rewriting && <FeedbackCard feedback={feedback} responseText={sent.responseText} />}
+            {feedback.correctedText.trim() !== sent.responseText.trim() && (
+              <RewriteFromMemory submissionId={sent.submissionId} feedback={feedback} onActiveChange={setRewriting} />
+            )}
+          </>
         ) : sent.isClientError ? (
           <p role="alert" className="flex items-start gap-2 rounded-2xl border border-[var(--strand-output)]/40 bg-[var(--strand-output)]/10 px-4 py-3 text-xs font-semibold text-[var(--ink)]">
             <AlertCircle className="mt-0.5 h-4 w-4 flex-none text-[var(--strand-output)]" />
@@ -289,6 +303,7 @@ export function WritingPractice({
             type="button"
             onClick={() => {
               setSent(null);
+              setRewriting(false);
               setText('');
               startedAt.current = null;
             }}
