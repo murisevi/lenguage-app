@@ -5,6 +5,7 @@ export { DANISH_GRAMMAR_NOTES } from './grammar/notes.ts';
 export { explainDanishInContext } from './grammar/tutor.ts';
 export { reviewDanishWriting } from './production/review.ts';
 export { splitDanishSentences, tokenizeImportedSentences } from './import/text.ts';
+export { lemmatizeDanish } from './lemmatize.ts';
 export { DANISH_RAW_NODE_PREFIX, danishRawNodeId } from './lexicon.ts';
 export {
   toDanishNumber,

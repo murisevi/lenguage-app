@@ -313,6 +313,7 @@ const ContentTokenSchema = z.object({
   mweIds: z.array(z.string()).optional(),
   isPunctuation: z.boolean().optional(),
   isNonLexical: z.boolean().optional(),
+  inferredLemma: z.boolean().optional(),
   startMs: z.number().nonnegative().optional(),
   endMs: z.number().nonnegative().optional(),
 });
@@ -355,7 +356,7 @@ export const ContentItemSchema = z.object({
   audioMediaId: z.string().max(120).optional(),
   audioMimeType: z.string().max(120).optional(),
   durationMs: z.number().nonnegative().optional(),
-  timingSource: z.enum(['estimated', 'tapped', 'aligned']).optional(),
+  timingSource: z.enum(['estimated', 'tapped', 'aligned', 'subtitles']).optional(),
 });
 
 export const SaveImportedContentRequestSchema = z.object({ content: ContentItemSchema });

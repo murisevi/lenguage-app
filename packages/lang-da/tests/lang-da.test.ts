@@ -368,3 +368,50 @@ describe('lang-da · guided course curriculum & audio integrity', () => {
     }
   });
 });
+
+describe('lang-da · Danish lemmatization & subtitle import (11.2)', () => {
+  test('lemmatizes a 20-word annotated sample of inflected Danish forms and marks inferredLemma in imports', async () => {
+    const { lemmatizeDanish, DANISH_A0_NODES } = await import('../src/index.ts');
+    const annotated: [string, string][] = [
+      ['kaffen', 'da:kaffe'],
+      ['mælken', 'da:maelk'],
+      ['togene', 'da:tog'],
+      ['byerne', 'da:by'],
+      ['kortet', 'da:kort'],
+      ['kortene', 'da:kort'],
+      ['minutterne', 'da:minut'],
+      ['cyklen', 'da:cykel'],
+      ['cyklerne', 'da:cykel'],
+      ['boede', 'da:bo'],
+      ['lærte', 'da:laere'],
+      ['talte', 'da:tale'],
+      ['betalte', 'da:betale'],
+      ['kronerne', 'da:krone'],
+      ['rundstykkerne', 'da:rundstykke'],
+      ['menneskene', 'da:menneske'],
+      ['hundene', 'da:hund'],
+      ['brødet', 'da:broed'],
+      ['stykkerne', 'da:stykke'],
+      ['landene', 'da:land'],
+    ];
+    expect(annotated).toHaveLength(20);
+    for (const [surface, expectedNodeId] of annotated) {
+      expect(lemmatizeDanish(surface, DANISH_A0_NODES)).toBe(expectedNodeId);
+    }
+
+    const [tokens] = tokenizeImportedSentences(['Hun betalte for cyklerne i morges.']);
+    const betalte = tokens!.find((t) => t.surface === 'betalte');
+    const cyklerne = tokens!.find((t) => t.surface === 'cyklerne');
+    expect(betalte).toMatchObject({ nodeId: 'da:betale', inferredLemma: true });
+    expect(cyklerne).toMatchObject({ nodeId: 'da:cykel', inferredLemma: true });
+  });
+
+  test('imports SRT and VTT subtitles preserving exact sentence timings', () => {
+    const srt = '1\n00:00:02,000 --> 00:00:04,500\nHej Mikkel!\n\n2\n00:00:05,000 --> 00:00:08,000\nHun betalte for kaffen.\n';
+    const content = danishPack.tokenizeImportedText('Episodio SRT', srt, { sourceType: 'imported_podcast' });
+    expect(content.timingSource).toBe('subtitles');
+    expect(content.sentences).toHaveLength(2);
+    expect(content.sentences[0]).toMatchObject({ text: 'Hej Mikkel!', startMs: 2000, endMs: 4500 });
+    expect(content.sentences[1]).toMatchObject({ text: 'Hun betalte for kaffen.', startMs: 5000, endMs: 8000 });
+  });
+});

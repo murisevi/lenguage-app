@@ -72,6 +72,8 @@ export interface ContentToken {
   isPunctuation?: boolean;
   /** Proper names and figures are shown and clickable but excluded from lexical coverage. */
   isNonLexical?: boolean;
+  /** True when `nodeId` was inferred via morphological lemmatization rather than exact surface match. */
+  inferredLemma?: boolean;
   startMs?: number;
   endMs?: number;
 }
@@ -99,7 +101,7 @@ export interface GistQuestion {
 }
 
 /** How the sentence boundaries of an imported recording were obtained. */
-export type SentenceTimingSource = 'estimated' | 'tapped' | 'aligned';
+export type SentenceTimingSource = 'estimated' | 'tapped' | 'aligned' | 'subtitles';
 
 export type ContentSourceType =
   | 'seed_dialogue'

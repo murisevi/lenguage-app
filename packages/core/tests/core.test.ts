@@ -348,3 +348,42 @@ describe('packages/core · Adaptive Four Strands & Coverage', () => {
     expect(rescue.blocks.length).toBe(1);
   });
 });
+
+describe('packages/core · subtitle parser (11.2)', () => {
+  test('parses SRT and WebVTT subtitles with exact timestamps and cleans markup', async () => {
+    const { parseSubtitles } = await import('../src/index.ts');
+
+    const srt = [
+      '1',
+      '00:00:01,250 --> 00:00:03,500',
+      'Hej! Jeg hedder Mikkel.',
+      '',
+      '2',
+      '00:00:04,000 --> 00:00:07,200',
+      '<i>Jeg kommer fra</i>',
+      'Danmark.',
+    ].join('\n');
+
+    expect(parseSubtitles(srt)).toEqual([
+      { startMs: 1250, endMs: 3500, text: 'Hej! Jeg hedder Mikkel.' },
+      { startMs: 4000, endMs: 7200, text: 'Jeg kommer fra Danmark.' },
+    ]);
+
+    const vtt = [
+      'WEBVTT',
+      '',
+      'NOTE comment ignored',
+      '',
+      '01:02.100 --> 01:05.400 align:start',
+      'Det koster tooghalvtreds kroner.',
+      '',
+      '00:01:06.000 --> 00:01:09.000',
+      '<c>Jeg betaler med kort.</c>',
+    ].join('\n');
+
+    expect(parseSubtitles(vtt)).toEqual([
+      { startMs: 62100, endMs: 65400, text: 'Det koster tooghalvtreds kroner.' },
+      { startMs: 66000, endMs: 69000, text: 'Jeg betaler med kort.' },
+    ]);
+  });
+});

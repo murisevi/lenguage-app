@@ -1,5 +1,7 @@
-import type { ContentItem, ContentSentence, ContentToken, ImportTextOptions } from '@lenguage/core';
+import { parseSubtitles, type ContentItem, type ContentSentence, type ContentToken, type ImportTextOptions } from '@lenguage/core';
+import { lemmatizeDanish } from '../lemmatize.ts';
 import { danishRawNodeId, tokenizeDanishSentence } from '../lexicon.ts';
+import { DANISH_A0_NODES } from '../seed/a0-pack.ts';
 
 /** Abbreviations whose final period does not end a sentence (lowercase, without the last dot). */
 const ABBREVIATIONS = new Set([
@@ -96,7 +98,13 @@ export function tokenizeImportedSentences(sentences: readonly string[]): Content
       if (isFigure || isAcronym || isName) {
         token.isNonLexical = true;
       } else {
-        token.nodeId = danishRawNodeId(token.surface);
+        const inferred = lemmatizeDanish(token.surface, DANISH_A0_NODES);
+        if (inferred) {
+          token.nodeId = inferred;
+          token.inferredLemma = true;
+        } else {
+          token.nodeId = danishRawNodeId(token.surface);
+        }
       }
     });
   }
@@ -110,13 +118,16 @@ export function buildDanishImportedContent(
 ): ContentItem {
   const now = options.now ?? new Date();
   const id = options.id ?? `da-import-${now.getTime().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  const texts = splitDanishSentences(rawText);
+  const cues = parseSubtitles(rawText);
+  const fromSubtitles = cues.length > 0;
+  const texts = fromSubtitles ? cues.map((cue) => cue.text) : splitDanishSentences(rawText);
   const tokenized = tokenizeImportedSentences(texts);
   const sentences: ContentSentence[] = texts.map((text, idx) => ({
     id: `${id}-s${idx + 1}`,
     idx,
     text,
     translationEs: '',
+    ...(fromSubtitles ? { startMs: cues[idx]!.startMs, endMs: cues[idx]!.endMs } : {}),
     tokens: tokenized[idx]!,
   }));
   const wordCount = tokenized.reduce((sum, tokens) => sum + wordTokens(tokens).length, 0);
@@ -130,6 +141,7 @@ export function buildDanishImportedContent(
     levelBand: 'A2',
     estimatedMinutes: Math.max(2, Math.round(wordCount / 90)),
     sentences,
+    ...(fromSubtitles ? { timingSource: 'subtitles' as const } : {}),
     sourceUrl: options.sourceUrl?.trim() || undefined,
     createdAt: now.toISOString(),
     updatedAt: now.toISOString(),

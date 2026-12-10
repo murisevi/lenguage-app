@@ -156,14 +156,15 @@ export function ImportDialog({ onClose, onImported }: { onClose: () => void; onI
       if (mode === 'audio' && audio) {
         const mimeType = audio.file.type || 'audio/mpeg';
         media = { id: createMediaId(), blob: audio.file, mimeType };
+        const hasSubtitleTimings = item.timingSource === 'subtitles';
         item = {
           ...item,
           audioMediaId: media.id,
           audioMimeType: mimeType,
           durationMs: Math.round(audio.durationMs),
-          timingSource: 'estimated',
+          timingSource: hasSubtitleTimings ? 'subtitles' : 'estimated',
           estimatedMinutes: Math.max(1, Math.round(audio.durationMs / 60_000)),
-          sentences: estimateSentenceTimings(item.sentences, audio.durationMs),
+          sentences: hasSubtitleTimings ? item.sentences : estimateSentenceTimings(item.sentences, audio.durationMs),
         };
       }
       await saveImportedContent(item, media);
@@ -240,12 +241,29 @@ export function ImportDialog({ onClose, onImported }: { onClose: () => void; onI
           )}
 
           {mode === 'audio' && (
-            <label className="flex flex-col gap-1 text-xs font-bold">
-              Archivo de audio
-              <input type="file" accept="audio/*" onChange={(event) => void pickAudio(event.target.files?.[0])}
-                className="rounded-xl border border-[var(--border)] bg-[var(--bg)] p-2 text-sm font-normal" />
-              {audio && <span className="font-normal text-[var(--muted)]">{audio.file.name} · {formatDuration(audio.durationMs)}</span>}
-            </label>
+            <>
+              <label className="flex flex-col gap-1 text-xs font-bold">
+                Archivo de audio
+                <input type="file" accept="audio/*" onChange={(event) => void pickAudio(event.target.files?.[0])}
+                  className="rounded-xl border border-[var(--border)] bg-[var(--bg)] p-2 text-sm font-normal" />
+                {audio && <span className="font-normal text-[var(--muted)]">{audio.file.name} · {formatDuration(audio.durationMs)}</span>}
+              </label>
+              <label className="flex flex-col gap-1 text-xs font-bold">
+                Subtítulos opcionales (.srt o .vtt)
+                <input
+                  type="file"
+                  accept=".srt,.vtt,text/vtt,application/x-subrip"
+                  onChange={async (event) => {
+                    const file = event.target.files?.[0];
+                    if (!file) return;
+                    const text = await file.text();
+                    setBody(text);
+                    setTitle((current) => current || file.name.replace(/\.[^.]+$/, ''));
+                  }}
+                  className="rounded-xl border border-[var(--border)] bg-[var(--bg)] p-2 text-sm font-normal"
+                />
+              </label>
+            </>
           )}
 
           <label className="flex flex-col gap-1 text-xs font-bold">
@@ -262,9 +280,14 @@ export function ImportDialog({ onClose, onImported }: { onClose: () => void; onI
 
           {(mode !== 'url' || body) && (
             <label className="flex flex-col gap-1 text-xs font-bold">
-              {mode === 'audio' ? 'Transcripción' : 'Texto en danés'}
-              <textarea rows={7} lang={pack.id} placeholder="Pega aquí el texto en danés…" value={body} onChange={(event) => setBody(event.target.value)}
+              {mode === 'audio' ? 'Transcripción o subtítulos (SRT / VTT)' : 'Texto en danés (o SRT / VTT)'}
+              <textarea rows={7} lang={pack.id} placeholder="Pega aquí el texto o subtítulos SRT/VTT en danés…" value={body} onChange={(event) => setBody(event.target.value)}
                 className="rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3 text-sm font-normal leading-relaxed" />
+              {draft?.timingSource === 'subtitles' && (
+                <span className="font-normal text-[var(--strand-study)]">
+                  Subtítulos detectados: se conservarán los tiempos exactos de {draft.sentences.length} frases.
+                </span>
+              )}
             </label>
           )}
         </div>
