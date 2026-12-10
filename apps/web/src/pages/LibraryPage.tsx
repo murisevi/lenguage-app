@@ -1,8 +1,9 @@
 import { Link, useNavigate } from '@tanstack/react-router';
-import { CheckCircle2, FilePlus2, Pencil, Sparkles, Trash2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { Bookmark, CheckCircle2, FilePlus2, Pencil, Sparkles, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { computeContentCoverage, findCourseUnitByDialogueId } from '@lenguage/core';
 import { ImportDialog } from '../components/ImportDialog.tsx';
+import { localDb } from '../db/localDb.ts';
 import { useLearner } from '../state/LearnerProvider.tsx';
 
 type FilterTab = 'all' | 'level' | 'done';
@@ -27,7 +28,37 @@ export function LibraryPage() {
   const navigate = useNavigate();
 
   const [filter, setFilter] = useState<FilterTab>('all');
+  const [maxMinutes, setMaxMinutes] = useState<'all' | '5' | '10'>('all');
+  const [collectionFilter, setCollectionFilter] = useState<string>('all');
+  const [offlineOnly, setOfflineOnly] = useState(false);
+  const [fewNewWordsOnly, setFewNewWordsOnly] = useState(false);
+  const [localMediaIds, setLocalMediaIds] = useState<Set<string>>(() => new Set());
   const [importOpen, setImportOpen] = useState(false);
+
+  useEffect(() => {
+    void localDb.media
+      .toArray()
+      .then((rows) => setLocalMediaIds(new Set(rows.map((r) => r.id))))
+      .catch(() => setLocalMediaIds(new Set()));
+  }, [allContents]);
+
+  const collectionNames = useMemo(
+    () => [...projection.collections.keys()].sort((a, b) => a.localeCompare(b, 'es')),
+    [projection.collections]
+  );
+
+  const selectedCollectionSentences = useMemo(() => {
+    if (collectionFilter === 'all') return [];
+    const entries = projection.collections.get(collectionFilter) ?? [];
+    const contentMap = new Map(allContents.map((c) => [c.id, c]));
+    return entries
+      .map((entry) => {
+        const content = contentMap.get(entry.contentId);
+        const sentence = content?.sentences.find((s) => s.id === entry.sentenceId);
+        return content && sentence ? { content, sentence } : null;
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+  }, [collectionFilter, projection.collections, allContents]);
 
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
@@ -46,16 +77,39 @@ export function LibraryPage() {
   );
 
   const filtered = useMemo(() => {
+    let list = itemsWithCoverage;
     if (filter === 'level') {
-      return itemsWithCoverage.filter(
-        ({ coverage }) => coverage.band === 'scaffold' || coverage.band === 'optimal'
+      list = list.filter(({ coverage }) => coverage.band === 'scaffold' || coverage.band === 'optimal');
+    } else if (filter === 'done') {
+      list = list.filter(({ completed }) => completed);
+    }
+    if (maxMinutes !== 'all') {
+      const limit = Number(maxMinutes);
+      list = list.filter(({ item }) => item.estimatedMinutes <= limit);
+    }
+    if (collectionFilter !== 'all') {
+      const contentIds = new Set(
+        (projection.collections.get(collectionFilter) ?? []).map((entry) => entry.contentId)
       );
+      list = list.filter(({ item }) => contentIds.has(item.id));
     }
-    if (filter === 'done') {
-      return itemsWithCoverage.filter(({ completed }) => completed);
+    if (offlineOnly) {
+      list = list.filter(({ item }) => !item.audioMediaId || localMediaIds.has(item.audioMediaId));
     }
-    return itemsWithCoverage;
-  }, [itemsWithCoverage, filter]);
+    if (fewNewWordsOnly) {
+      list = list.filter(({ coverage }) => coverage.band !== 'unassessable' && coverage.unknownTokens <= 5);
+    }
+    return list;
+  }, [
+    itemsWithCoverage,
+    filter,
+    maxMinutes,
+    collectionFilter,
+    projection.collections,
+    offlineOnly,
+    localMediaIds,
+    fewNewWordsOnly,
+  ]);
 
   const plannedInputId = useMemo(
     () => sessionPlan.blocks.find((block) => block.kind === 'input')?.contentId ?? null,
@@ -159,28 +213,137 @@ export function LibraryPage() {
       </header>
 
       {/* Filter pills */}
-      <div className="grid max-w-md grid-cols-3 gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] p-1">
-        {(
-          [
-            { id: 'all', label: 'Todos' },
-            { id: 'level', label: 'A tu nivel' },
-            { id: 'done', label: 'Leídos' },
-          ] as const
-        ).map((tab) => (
+      <div className="flex flex-col gap-2.5">
+        <div className="grid max-w-md grid-cols-3 gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] p-1">
+          {(
+            [
+              { id: 'all', label: 'Todos' },
+              { id: 'level', label: 'A tu nivel' },
+              { id: 'done', label: 'Leídos' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setFilter(tab.id)}
+              className={`h-10 rounded-full text-sm font-bold transition ${
+                filter === tab.id
+                  ? 'bg-[var(--ink)] text-white'
+                  : 'text-[var(--muted)] hover:text-[var(--ink)]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Extra filters: minutes, collection, offline availability, new words */}
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {([
+            { id: 'all', label: 'Cualquier duración' },
+            { id: '5', label: '≤ 5 min' },
+            { id: '10', label: '≤ 10 min' },
+          ] as const).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              aria-pressed={maxMinutes === opt.id}
+              onClick={() => setMaxMinutes(opt.id)}
+              className={`min-h-11 rounded-full border px-3.5 font-bold transition ${
+                maxMinutes === opt.id
+                  ? 'border-[var(--ink)] bg-[var(--ink)] text-white'
+                  : 'border-[var(--border)] bg-[var(--surface)] text-[var(--ink)]'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+
           <button
-            key={tab.id}
             type="button"
-            onClick={() => setFilter(tab.id)}
-            className={`h-10 rounded-full text-sm font-bold transition ${
-              filter === tab.id
-                ? 'bg-[var(--ink)] text-white'
-                : 'text-[var(--muted)] hover:text-[var(--ink)]'
+            aria-pressed={offlineOnly}
+            onClick={() => setOfflineOnly((v) => !v)}
+            className={`min-h-11 rounded-full border px-3.5 font-bold transition ${
+              offlineOnly
+                ? 'border-[var(--ink)] bg-[var(--ink)] text-white'
+                : 'border-[var(--border)] bg-[var(--surface)] text-[var(--ink)]'
             }`}
           >
-            {tab.label}
+            Disponible sin red
           </button>
-        ))}
+
+          <button
+            type="button"
+            aria-pressed={fewNewWordsOnly}
+            onClick={() => setFewNewWordsOnly((v) => !v)}
+            className={`min-h-11 rounded-full border px-3.5 font-bold transition ${
+              fewNewWordsOnly
+                ? 'border-[var(--ink)] bg-[var(--ink)] text-white'
+                : 'border-[var(--border)] bg-[var(--surface)] text-[var(--ink)]'
+            }`}
+          >
+            Pocas palabras nuevas (≤ 5)
+          </button>
+
+          {collectionNames.length > 0 && (
+            <>
+              <button
+                type="button"
+                aria-pressed={collectionFilter === 'all'}
+                onClick={() => setCollectionFilter('all')}
+                className={`min-h-11 rounded-full border px-3.5 font-bold transition ${
+                  collectionFilter === 'all'
+                    ? 'border-[var(--ink)] bg-[var(--warm)] text-[var(--ink)]'
+                    : 'border-[var(--border)] bg-[var(--surface)] text-[var(--muted)]'
+                }`}
+              >
+                Todas las colecciones
+              </button>
+              {collectionNames.map((name) => (
+                <button
+                  key={name}
+                  type="button"
+                  aria-pressed={collectionFilter === name}
+                  onClick={() => setCollectionFilter(collectionFilter === name ? 'all' : name)}
+                  className={`inline-flex min-h-11 items-center gap-1 rounded-full border px-3.5 font-bold transition ${
+                    collectionFilter === name
+                      ? 'border-[var(--ink)] bg-[var(--ink)] text-white'
+                      : 'border-[var(--border)] bg-[var(--surface)] text-[var(--ink)]'
+                  }`}
+                >
+                  <Bookmark className="h-3.5 w-3.5" />
+                  {name} ({projection.collections.get(name)?.length ?? 0})
+                </button>
+              ))}
+            </>
+          )}
+        </div>
       </div>
+
+      {collectionFilter !== 'all' && selectedCollectionSentences.length > 0 && (
+        <section className="rounded-3xl border border-[var(--border)] bg-[var(--warm)]/60 p-4">
+          <h2 className="font-display text-base font-extrabold">
+            Frases guardadas en «{collectionFilter}» ({selectedCollectionSentences.length})
+          </h2>
+          <ul className="mt-2 divide-y divide-[var(--border)] text-sm">
+            {selectedCollectionSentences.map(({ content, sentence }) => (
+              <li key={`${content.id}:${sentence.id}`} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <div className="min-w-0 flex-1">
+                  <p lang={pack.id} className="font-semibold">{sentence.text}</p>
+                  {sentence.translationEs && <p className="text-xs text-[var(--muted)]">{sentence.translationEs}</p>}
+                </div>
+                <Link
+                  to="/reader/$contentId"
+                  params={{ contentId: content.id }}
+                  className="inline-flex min-h-11 items-center rounded-full border border-[var(--ink)] bg-[var(--surface)] px-3 text-xs font-bold"
+                >
+                  Abrir texto
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <p className="text-xs text-[var(--muted)]">
         Si estás empezando desde cero, te conviene seguir primero la ruta en{' '}

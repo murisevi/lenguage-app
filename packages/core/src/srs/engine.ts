@@ -268,6 +268,7 @@ export function projectLearnerState(
   const unitProgress: LearnerProjection['unitProgress'] = new Map();
   const comprehensionChecks: LearnerProjection['comprehensionChecks'] = new Map();
   const gistReports: LearnerProjection['gistReports'] = new Map();
+  const collections: LearnerProjection['collections'] = new Map();
 
   const offsetMinutes = options.timeZoneOffsetMinutes ?? now.getTimezoneOffset();
   const offsetMs = offsetMinutes * MS_PER_MINUTE;
@@ -690,6 +691,25 @@ export function projectLearnerState(
         break;
       }
 
+      case 'sentence_saved': {
+        const { collection, contentId, sentenceId, saved } = event.payload;
+        const current = collections.get(collection) ?? [];
+        const existingIdx = current.findIndex(
+          (entry) => entry.contentId === contentId && entry.sentenceId === sentenceId
+        );
+        if (saved) {
+          if (existingIdx < 0) {
+            current.push({ contentId, sentenceId });
+            collections.set(collection, current);
+          }
+        } else if (existingIdx >= 0) {
+          current.splice(existingIdx, 1);
+          if (current.length === 0) collections.delete(collection);
+          else collections.set(collection, current);
+        }
+        break;
+      }
+
       case 'course_unit_completed': {
         const { unitId, durationMs, outcome, practiceScore, timing } = event.payload;
         completedUnitIds.add(unitId);
@@ -853,5 +873,6 @@ export function projectLearnerState(
     unitProgress,
     comprehensionChecks,
     gistReports,
+    collections,
   };
 }

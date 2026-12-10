@@ -1,6 +1,7 @@
 import { Link, useParams } from '@tanstack/react-router';
 import {
   ArrowLeft,
+  Bookmark,
   Check,
   Eye,
   EyeOff,
@@ -114,6 +115,7 @@ function ReaderContent({ contentId }: { contentId: string }) {
   const [listenPasses, setListenPasses] = useState(0);
   const [gistAnswers, setGistAnswers] = useState<Record<string, number>>({});
   const [gistReported, setGistReported] = useState<number | null>(null);
+  const [activeCollection, setActiveCollection] = useState('Favoritas');
   const [preferSlowRecording, setPreferSlowRecording] = useState(false);
   const [hideText, setHideText] = useState(false);
   const [revealedSentenceIds, setRevealedSentenceIds] = useState<Set<string>>(new Set());
@@ -515,6 +517,18 @@ function ReaderContent({ contentId }: { contentId: string }) {
 
         <PlaybackSpeedControl />
 
+        <ChoiceChips
+          legend="Colección"
+          variant="segmented"
+          value={activeCollection}
+          options={[
+            { value: 'Favoritas', label: 'Favoritas' },
+            { value: 'Calle', label: 'Calle' },
+            { value: 'Examen', label: 'Examen' },
+          ]}
+          onChange={setActiveCollection}
+        />
+
         {!shadowingMode && content.sentences.length > 1 && (
           <ChoiceChips
             legend="Pausa entre frases"
@@ -817,6 +831,37 @@ function ReaderContent({ contentId }: { contentId: string }) {
                           </button>
                         )
                       )}
+
+                      {(() => {
+                        const savedInCollection = (projection.collections.get(activeCollection) ?? []).some(
+                          (entry) => entry.contentId === content.id && entry.sentenceId === sentence.id
+                        );
+                        return (
+                          <button
+                            type="button"
+                            aria-pressed={savedInCollection}
+                            onClick={() =>
+                              void appendEvent({
+                                kind: 'sentence_saved',
+                                payload: {
+                                  collection: activeCollection,
+                                  contentId: content.id,
+                                  sentenceId: sentence.id,
+                                  saved: !savedInCollection,
+                                },
+                              })
+                            }
+                            className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold transition ${
+                              savedInCollection
+                                ? 'bg-[var(--ink)] text-white'
+                                : 'bg-[var(--bg)] text-[var(--muted)] hover:text-[var(--ink)]'
+                            }`}
+                          >
+                            <Bookmark className="h-3.5 w-3.5" />
+                            {savedInCollection ? `En ${activeCollection}` : `Guardar (${activeCollection})`}
+                          </button>
+                        );
+                      })()}
                     </div>
 
                     {showTrans && sentence.translationEs && (

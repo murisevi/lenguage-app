@@ -618,6 +618,17 @@ export interface GistSelfReportEvent extends BaseLearningEvent {
   };
 }
 
+/** Saves or removes a sentence in a learner-defined collection (e.g. «Favoritas», «Calle»). */
+export interface SentenceSavedEvent extends BaseLearningEvent {
+  kind: 'sentence_saved';
+  payload: {
+    collection: string;
+    contentId: ContentId;
+    sentenceId: string;
+    saved: boolean;
+  };
+}
+
 export type LearningEvent =
   | CardEnrolledEvent
   | RecallReviewEvent
@@ -640,7 +651,8 @@ export type LearningEvent =
   | MissionAttemptEvent
   | UnitProgressSavedEvent
   | ComprehensionCheckEvent
-  | GistSelfReportEvent;
+  | GistSelfReportEvent
+  | SentenceSavedEvent;
 
 // ============================================================================
 // Learner Preferences & Projections
@@ -809,6 +821,8 @@ export interface LearnerProjection {
   comprehensionChecks: Map<ContentId, { questionId: string; correct: boolean; stage: ComprehensionStage; createdAt: string }[]>;
   /** Latest self-reported unaided comprehension per contentId. */
   gistReports: Map<ContentId, { understood: boolean; unaidedPct: number; createdAt: string }>;
+  /** Saved sentences grouped by collection name. */
+  collections: Map<string, { contentId: ContentId; sentenceId: string }[]>;
 }
 
 export interface UnitProgressView {

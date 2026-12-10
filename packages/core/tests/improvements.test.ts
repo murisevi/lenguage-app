@@ -626,3 +626,31 @@ describe('comprehension checks and gist self-reports (9.2)', () => {
     });
   });
 });
+
+describe('collections of saved sentences (11.1)', () => {
+  test('projects sentence_saved additions, deduplication and removals', () => {
+    const state = project([
+      {
+        ...at('2026-12-10T09:00:00.000Z'),
+        kind: 'sentence_saved',
+        payload: { collection: 'Calle', contentId: 'c1', sentenceId: 's1', saved: true },
+      },
+      {
+        ...at('2026-12-10T09:01:00.000Z'),
+        kind: 'sentence_saved',
+        payload: { collection: 'Calle', contentId: 'c1', sentenceId: 's1', saved: true },
+      },
+      {
+        ...at('2026-12-10T09:02:00.000Z'),
+        kind: 'sentence_saved',
+        payload: { collection: 'Calle', contentId: 'c1', sentenceId: 's2', saved: true },
+      },
+      {
+        ...at('2026-12-10T09:03:00.000Z'),
+        kind: 'sentence_saved',
+        payload: { collection: 'Calle', contentId: 'c1', sentenceId: 's1', saved: false },
+      },
+    ]);
+    expect(state.collections.get('Calle')).toEqual([{ contentId: 'c1', sentenceId: 's2' }]);
+  });
+});

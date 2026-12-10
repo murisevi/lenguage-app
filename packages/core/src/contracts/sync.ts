@@ -269,6 +269,15 @@ export const LearningEventSchema = z.discriminatedUnion('kind', [
       unaidedPct: z.number().min(0).max(100),
     }),
   }),
+  BaseEventSchema.extend({
+    kind: z.literal('sentence_saved'),
+    payload: z.object({
+      collection: z.string().min(1).max(80),
+      contentId: z.string().min(1).max(120),
+      sentenceId: z.string().min(1).max(160),
+      saved: z.boolean(),
+    }),
+  }),
 ]);
 
 export const SyncPushRequestSchema = z.object({
