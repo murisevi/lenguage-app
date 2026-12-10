@@ -90,6 +90,8 @@ export interface ContentSentence {
   endMs?: number;
   /** Short note on how spoken Danish reduces or links words in this sentence. */
   reductionNoteEs?: string;
+  /** Essential words needed to follow the storyline in graded stories. */
+  essentialNodeIds?: NodeId[];
   tokens: ContentToken[];
 }
 
@@ -123,6 +125,9 @@ export interface ContentItem {
   reflectionPromptEs?: string;
   /** Whole-message comprehension questions that cannot be answered from a single isolated word. */
   gistQuestions?: GistQuestion[];
+  /** Groups episodes of a continuous miniseries in Library and Reader. */
+  seriesId?: string;
+  episodeNumber?: number;
   sourceUrl?: string;
   createdAt?: string;
   /** Last edit of an imported item; the newest copy wins when devices sync. */

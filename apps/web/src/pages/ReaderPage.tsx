@@ -756,6 +756,9 @@ function ReaderContent({ contentId }: { contentId: string }) {
                               (projection.nodes.get(tok.nodeId)?.status ?? 'unseen') === 'unseen'
                           );
                           const hasMwe = (tok.mweIds?.length ?? 0) > 0;
+                          const isEssential = Boolean(
+                            tok.nodeId && sentence.essentialNodeIds?.includes(tok.nodeId)
+                          );
                           const isSelected =
                             inspectedNode?.id &&
                             (inspectedNode.id === tok.nodeId ||
@@ -772,7 +775,9 @@ function ReaderContent({ contentId }: { contentId: string }) {
                                     ? 'bg-[var(--surface)] ring-2 ring-[var(--ink)] ring-offset-1'
                                     : hasMwe
                                       ? 'underline decoration-[var(--strand-study)] decoration-2 underline-offset-4 hover:bg-[var(--warm)]'
-                                      : isNewWord
+                                      : isEssential
+                                        ? 'rounded bg-[var(--warm)]/80 px-1 font-bold hover:bg-[var(--warm)]'
+                                        : isNewWord
                                         ? 'underline decoration-[var(--strand-output)] decoration-dotted underline-offset-4 hover:bg-[var(--warm)]'
                                         : 'hover:bg-[var(--warm)]'
                                 }`}
@@ -1002,6 +1007,21 @@ function ReaderContent({ contentId }: { contentId: string }) {
                 {completedBanner}
               </p>
             )}
+            {content.seriesId && content.episodeNumber && (() => {
+              const nextEpisode = allContents.find(
+                (c) => c.seriesId === content.seriesId && c.episodeNumber === content.episodeNumber! + 1
+              );
+              if (!nextEpisode) return null;
+              return (
+                <Link
+                  to="/reader/$contentId"
+                  params={{ contentId: nextEpisode.id }}
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full border-2 border-[var(--ink)] bg-[var(--warm)] px-5 text-sm font-bold text-[var(--ink)]"
+                >
+                  Siguiente episodio: {nextEpisode.title} →
+                </Link>
+              );
+            })()}
           </div>
 
           {/* Immediate Production Mini-Prompt */}

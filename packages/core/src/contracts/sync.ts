@@ -353,6 +353,7 @@ const ContentSentenceSchema = z.object({
   startMs: z.number().nonnegative().optional(),
   endMs: z.number().nonnegative().optional(),
   reductionNoteEs: z.string().max(400).optional(),
+  essentialNodeIds: z.array(z.string()).optional(),
   tokens: z.array(ContentTokenSchema),
 });
 
@@ -375,6 +376,8 @@ export const ContentItemSchema = z.object({
   sentences: z.array(ContentSentenceSchema).max(5000),
   reflectionPromptEs: z.string().optional(),
   gistQuestions: z.array(GistQuestionSchema).max(20).optional(),
+  seriesId: z.string().max(120).optional(),
+  episodeNumber: z.number().int().positive().optional(),
   sourceUrl: z.string().max(2000).optional(),
   createdAt: z.string().optional(),
   updatedAt: z.string().optional(),

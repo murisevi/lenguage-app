@@ -29,7 +29,9 @@ function buildSeedContents(): ContentItem[] {
   return RAW_DANISH_A0_DIALOGUES.map((raw) => ({
     id: raw.id,
     languageId: 'da-DK',
-    sourceType: 'seed_dialogue',
+    sourceType: raw.sourceType ?? 'seed_dialogue',
+    ...(raw.seriesId ? { seriesId: raw.seriesId } : {}),
+    ...(raw.episodeNumber ? { episodeNumber: raw.episodeNumber } : {}),
     title: raw.title,
     subtitleEs: raw.subtitleEs,
     levelBand: raw.levelBand,
@@ -45,6 +47,7 @@ function buildSeedContents(): ContentItem[] {
       audioUrl: danishA0AudioUrl(`${raw.id}-s${idx + 1}`),
       slowAudioUrl: danishA0AudioUrl(`${raw.id}-s${idx + 1}-careful`),
       ...(s.reductionNoteEs ? { reductionNoteEs: s.reductionNoteEs } : {}),
+      ...(s.essentialNodeIds ? { essentialNodeIds: s.essentialNodeIds } : {}),
       // Names keep no node: they are shown as names and left out of coverage.
       tokens: tokenizeDanishSentence(s.text).map((token) =>
         !token.nodeId && !token.isPunctuation && DANISH_SEED_PROPER_NAMES[token.surface] ? { ...token, isNonLexical: true } : token

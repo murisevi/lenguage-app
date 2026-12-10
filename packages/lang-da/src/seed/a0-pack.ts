@@ -39,7 +39,7 @@ export const DANISH_A0_NODES: KnowledgeNode[] = [
     kind: 'lemma',
     canonicalKey: 'COR.du',
     display: 'du',
-    surfaceForms: ['du'],
+    surfaceForms: ['du', 'dig'],
     ipa: '[du]',
     glossEs: 'tú',
     glossEn: 'you',
@@ -1519,7 +1519,7 @@ export const DANISH_A0_NODES: KnowledgeNode[] = [
   { id: 'da:tid', languageId: 'da-DK', kind: 'lemma', canonicalKey: 'COR.tid', display: 'en tid', surfaceForms: ['tid', 'tiden'], glossEs: 'cita / tiempo', partOfSpeech: 'sustantivo', gender: 'en', cefrBand: 'A1' },
   { id: 'da:ondt', languageId: 'da-DK', kind: 'lemma', canonicalKey: 'COR.ondt', display: 'ondt', surfaceForms: ['ondt'], glossEs: 'dolor (tener dolor)', partOfSpeech: 'adverbio', cefrBand: 'A1' },
   { id: 'da:hals', languageId: 'da-DK', kind: 'lemma', canonicalKey: 'COR.hals', display: 'en hals', surfaceForms: ['hals', 'halsen'], glossEs: 'garganta / cuello', partOfSpeech: 'sustantivo', gender: 'en', cefrBand: 'A1' },
-  { id: 'da:hjaelpe', languageId: 'da-DK', kind: 'lemma', canonicalKey: 'COR.hjaelpe', display: 'at hjælpe', surfaceForms: ['hjælpe', 'hjælper'], glossEs: 'ayudar', partOfSpeech: 'verbo', cefrBand: 'A1' },
+  { id: 'da:hjaelpe', languageId: 'da-DK', kind: 'lemma', canonicalKey: 'COR.hjaelpe', display: 'at hjælpe', surfaceForms: ['hjælpe', 'hjælper', 'hjælp'], glossEs: 'ayudar / ayuda', partOfSpeech: 'verbo', cefrBand: 'A1' },
   { id: 'da:lejlighed', languageId: 'da-DK', kind: 'lemma', canonicalKey: 'COR.lejlighed', display: 'en lejlighed', surfaceForms: ['lejlighed', 'lejligheden'], glossEs: 'piso / apartamento', partOfSpeech: 'sustantivo', gender: 'en', cefrBand: 'A1' },
   { id: 'da:noegle', languageId: 'da-DK', kind: 'lemma', canonicalKey: 'COR.noegle', display: 'en nøgle', surfaceForms: ['nøgle', 'nøglen'], glossEs: 'llave', partOfSpeech: 'sustantivo', gender: 'en', cefrBand: 'A1' },
   { id: 'da:lille', languageId: 'da-DK', kind: 'lemma', canonicalKey: 'COR.lille', display: 'lille', surfaceForms: ['lille'], glossEs: 'pequeño / pequeña', partOfSpeech: 'adjetivo', cefrBand: 'A1' },
@@ -1547,7 +1547,7 @@ export const DANISH_A0_NODES: KnowledgeNode[] = [
   { id: 'da:efter', languageId: 'da-DK', kind: 'lemma', canonicalKey: 'COR.efter', display: 'efter', surfaceForms: ['efter'], glossEs: 'después de', partOfSpeech: 'preposición', cefrBand: 'A1' },
   { id: 'da:ved', languageId: 'da-DK', kind: 'lemma', canonicalKey: 'COR.ved', display: 'ved', surfaceForms: ['ved'], glossEs: 'junto a / cerca de', partOfSpeech: 'preposición', cefrBand: 'A1' },
   { id: 'da:hjem', languageId: 'da-DK', kind: 'lemma', canonicalKey: 'COR.hjem', display: 'hjem', surfaceForms: ['hjem', 'hjemme'], glossEs: 'a casa / en casa', partOfSpeech: 'adverbio', cefrBand: 'A1' },
-  { id: 'da:finde', languageId: 'da-DK', kind: 'lemma', canonicalKey: 'COR.finde', display: 'at finde', surfaceForms: ['finde', 'finder'], glossEs: 'encontrar', partOfSpeech: 'verbo', cefrBand: 'A1' },
+  { id: 'da:finde', languageId: 'da-DK', kind: 'lemma', canonicalKey: 'COR.finde', display: 'at finde', surfaceForms: ['finde', 'finder', 'fandt', 'fundet'], glossEs: 'encontrar', partOfSpeech: 'verbo', cefrBand: 'A1' },
   { id: 'da:tage', languageId: 'da-DK', kind: 'lemma', canonicalKey: 'COR.tage', display: 'at tage', surfaceForms: ['tage', 'tager', 'tag'], glossEs: 'tomar / llevar', partOfSpeech: 'verbo', cefrBand: 'A1' },
   { id: 'da:spise', languageId: 'da-DK', kind: 'lemma', canonicalKey: 'COR.spise', display: 'at spise', surfaceForms: ['spise', 'spiser'], glossEs: 'comer', partOfSpeech: 'verbo', cefrBand: 'A1' },
   { id: 'da:aftensmad', languageId: 'da-DK', kind: 'lemma', canonicalKey: 'COR.aftensmad', display: 'aftensmad', surfaceForms: ['aftensmad', 'aftensmaden'], glossEs: 'cena', partOfSpeech: 'sustantivo', gender: 'en', cefrBand: 'A1' },
@@ -1562,6 +1562,12 @@ export const DANISH_A0_NODES: KnowledgeNode[] = [
   { id: 'da:alt', languageId: 'da-DK', kind: 'lemma', canonicalKey: 'COR.alt', display: 'alt', surfaceForms: ['alt'], glossEs: 'todo', partOfSpeech: 'pronombre', cefrBand: 'A1' },
   { id: 'da:sammen', languageId: 'da-DK', kind: 'lemma', canonicalKey: 'COR.sammen', display: 'sammen', surfaceForms: ['sammen'], glossEs: 'juntos / juntas', partOfSpeech: 'adverbio', cefrBand: 'A1' },
   { id: 'da:goere', languageId: 'da-DK', kind: 'lemma', canonicalKey: 'COR.goere', display: 'at gøre', surfaceForms: ['gøre', 'gør'], glossEs: 'hacer', partOfSpeech: 'verbo', cefrBand: 'A1' },
+  { id: 'da:staa', languageId: 'da-DK', kind: 'lemma', canonicalKey: 'COR.staa', display: 'at stå', surfaceForms: ['stå', 'står'], glossEs: 'estar de pie / encontrarse', partOfSpeech: 'verbo', cefrBand: 'A1' },
+  { id: 'da:sin', languageId: 'da-DK', kind: 'lemma', canonicalKey: 'COR.sin', display: 'sin', surfaceForms: ['sin', 'sit', 'sine'], glossEs: 'su (propio)', partOfSpeech: 'posesivo', cefrBand: 'A1' },
+  { id: 'da:desvaerre', languageId: 'da-DK', kind: 'lemma', canonicalKey: 'COR.desvaerre', display: 'desværre', surfaceForms: ['desværre'], glossEs: 'por desgracia / lamentablemente', partOfSpeech: 'adverbio', cefrBand: 'A1' },
+  { id: 'da:pludselig', languageId: 'da-DK', kind: 'lemma', canonicalKey: 'COR.pludselig', display: 'pludselig', surfaceForms: ['pludselig'], glossEs: 'de repente', partOfSpeech: 'adverbio', cefrBand: 'A1' },
+  { id: 'da:haand', languageId: 'da-DK', kind: 'lemma', canonicalKey: 'COR.haand', display: 'en hånd', surfaceForms: ['hånd', 'hånden'], glossEs: 'mano', partOfSpeech: 'sustantivo', gender: 'en', cefrBand: 'A1' },
+  { id: 'da:tusind', languageId: 'da-DK', kind: 'lemma', canonicalKey: 'COR.tusind', display: 'tusind', surfaceForms: ['tusind'], glossEs: 'mil (tusind tak = muchas gracias)', partOfSpeech: 'numeral', cefrBand: 'A1' },
 ];
 
 export const DANISH_A0_EDGES: NodeEdge[] = [
@@ -1619,6 +1625,9 @@ export const DANISH_A0_EDGES: NodeEdge[] = [
 
 export interface RawSeedDialogue {
   id: string;
+  sourceType?: 'seed_dialogue' | 'graded_story';
+  seriesId?: string;
+  episodeNumber?: number;
   title: string;
   subtitleEs: string;
   levelBand: 'A0' | 'A1';
@@ -1626,7 +1635,7 @@ export interface RawSeedDialogue {
   seedNodeIds: string[];
   reflectionPromptEs: string;
   gistQuestions: { id: string; promptEs: string; options: string[]; correctIndex: number }[];
-  sentences: { text: string; translationEs: string; reductionNoteEs?: string }[];
+  sentences: { text: string; translationEs: string; reductionNoteEs?: string; essentialNodeIds?: string[] }[];
 }
 
 export const RAW_DANISH_A0_DIALOGUES: RawSeedDialogue[] = [
@@ -1985,6 +1994,98 @@ export const RAW_DANISH_A0_DIALOGUES: RawSeedDialogue[] = [
       { text: 'Det er en god aftale! Vi ses klokken fem.', translationEs: '¡Trato hecho! Nos vemos a las cinco.' },
     ],
   },
+  // Graded miniseries (3 connected episodes with Mikkel and Antonio)
+  {
+    id: 'da-story-ep1-noeglen',
+    sourceType: 'graded_story',
+    seriesId: 'da-series-norrebro',
+    episodeNumber: 1,
+    title: 'Nøglen i Nørrebro · Ep. 1',
+    subtitleEs: 'Miniserie (1/3) · Antonio busca su llave por la mañana',
+    levelBand: 'A1',
+    estimatedMinutes: 3,
+    seedNodeIds: ['da:noegle', 'da:finde', 'da:lejlighed', 'da:pose', 'da:hjaelpe'],
+    reflectionPromptEs: 'Resume qué ha perdido Antonio en el episodio 1 y quién le ayuda.',
+    gistQuestions: [
+      {
+        id: 'q-ep1-1',
+        promptEs: '¿Qué problema tiene Antonio y qué deciden hacer?',
+        options: [
+          'No encuentra la llave de su piso en su bolsa y Mikkel lo acompaña a buscarla en la panadería.',
+          'Pierde el metro a Nørreport y vuelve a casa en bici.',
+          'Se olvida de comprar pan antes de ir al médico.',
+        ],
+        correctIndex: 0,
+      },
+    ],
+    sentences: [
+      { text: 'Lørdag morgen står Antonio ved sin nye lejlighed i Nørrebro.', translationEs: 'El sábado por la mañana Antonio está junto a su piso nuevo en Nørrebro.', essentialNodeIds: ['da:loerdag', 'da:lejlighed'] },
+      { text: 'Han kan ikke finde nøglen i sin pose.', translationEs: 'No puede encontrar la llave en su bolsa.', reductionNoteEs: '«kan ikke» suele reducirse mucho en el habla cotidiana a [kʰæ eɡ].', essentialNodeIds: ['da:finde', 'da:noegle', 'da:pose'] },
+      { text: 'Hej Antonio! Hvad er der? spørger Mikkel.', translationEs: '¡Hola Antonio! ¿Qué pasa? pregunta Mikkel.', essentialNodeIds: ['da:spoerge'] },
+      { text: 'Jeg finder ikke min nøgle, og jeg var hos bageren nu.', translationEs: 'No encuentro mi llave, y estuve en la panadería ahora.', reductionNoteEs: '«hos bageren» enlaza suave con d/g casi vocálica.', essentialNodeIds: ['da:noegle', 'da:bager'] },
+      { text: 'Det går nok! Jeg hjælper dig, vi går til bageren sammen.', translationEs: '¡Seguro que sale bien! Te ayudo, vamos juntos a la panadería.', essentialNodeIds: ['da:hjaelpe', 'da:sammen'] },
+    ],
+  },
+  {
+    id: 'da-story-ep2-kaffe',
+    sourceType: 'graded_story',
+    seriesId: 'da-series-norrebro',
+    episodeNumber: 2,
+    title: 'Nøglen i Nørrebro · Ep. 2',
+    subtitleEs: 'Miniserie (2/3) · Preguntan en la panadería y el café',
+    levelBand: 'A1',
+    estimatedMinutes: 3,
+    seedNodeIds: ['da:bager', 'da:kaffe', 'da:nabo', 'da:haand'],
+    reflectionPromptEs: '¿Dónde buscaron la llave en el episodio 2 y qué pista aparece al final?',
+    gistQuestions: [
+      {
+        id: 'q-ep2-1',
+        promptEs: '¿Qué descubren Mikkel y Antonio en el episodio 2?',
+        options: [
+          'El panadero no tiene la llave, pero mientras toman un café el vecino los ve con una noticia.',
+          'La llave estaba dentro de la bolsa de fruta.',
+          'La panadería estaba cerrada y no pueden preguntar.',
+        ],
+        correctIndex: 0,
+      },
+    ],
+    sentences: [
+      { text: 'Undskyld, har du fundet en lille nøgle her i dag?', translationEs: 'Disculpa, ¿has encontrado una llave pequeña aquí hoy?', reductionNoteEs: '«i dag» se enlaza al final con caída de tono en pregunta abierta.', essentialNodeIds: ['da:undskyld', 'da:lille', 'da:noegle'] },
+      { text: 'Nej, desværre ikke, men der var mange mennesker i køen.', translationEs: 'No, por desgracia no, pero había mucha gente en la cola.', essentialNodeIds: ['da:mange', 'da:koe'] },
+      { text: 'Så tager Mikkel og Antonio en varm kaffe ved hjørnet.', translationEs: 'Entonces Mikkel y Antonio toman un café caliente en la esquina.', reductionNoteEs: '«Mikkel og Antonio» une «og» como [ɔ] breve sin consonante.', essentialNodeIds: ['da:tage', 'da:varm', 'da:kaffe'] },
+      { text: 'Pludselig kommer Antonios nabo med en lille nøgle i hånden.', translationEs: 'De repente llega el vecino de Antonio con una llave pequeña en la mano.', essentialNodeIds: ['da:nabo', 'da:noegle'] },
+    ],
+  },
+  {
+    id: 'da-story-ep3-aftensmad',
+    sourceType: 'graded_story',
+    seriesId: 'da-series-norrebro',
+    episodeNumber: 3,
+    title: 'Nøglen i Nørrebro · Ep. 3',
+    subtitleEs: 'Miniserie (3/3) · Encuentran la llave y cenan juntos',
+    levelBand: 'A1',
+    estimatedMinutes: 3,
+    seedNodeIds: ['da:nabo', 'da:noegle', 'da:aftensmad', 'da:ven', 'da:aftale'],
+    reflectionPromptEs: 'Cuenta en 2 frases cómo termina la historia de Antonio, Mikkel y el vecino.',
+    gistQuestions: [
+      {
+        id: 'q-ep3-1',
+        promptEs: '¿Cómo acaba la historia de la llave perdida?',
+        options: [
+          'El vecino encontró la llave junto al metro, se la devuelve a Antonio y los tres quedan a cenar a las cinco.',
+          'Tienen que llamar a un cerrajero porque la llave no abre la puerta.',
+          'Mikkel se va a trabajar a la oficina y no pueden cenar.',
+        ],
+        correctIndex: 0,
+      },
+    ],
+    sentences: [
+      { text: 'Her er din nøgle! Jeg fandt den ved metroen.', translationEs: '¡Aquí tienes tu llave! La encontré junto al metro.', reductionNoteEs: '«Her er» se contrae habitualmente a una sílaba larga.', essentialNodeIds: ['da:noegle', 'da:metro'] },
+      { text: 'Tusind tak! Det er en stor hjælp i dag.', translationEs: '¡Muchas gracias! Es una gran ayuda hoy.', essentialNodeIds: ['da:tak', 'da:stor'] },
+      { text: 'Skal vi spise aftensmad sammen i min lejlighed i aften?', translationEs: '¿Cenamos juntos en mi piso esta tarde-noche?', reductionNoteEs: '«i min lejlighed» se agrupa rítmicamente en torno a «lejlighed».', essentialNodeIds: ['da:spise', 'da:aftensmad', 'da:lejlighed'] },
+      { text: 'Ja gerne! Det er en god aftale, vi ses klokken fem.', translationEs: '¡Sí, claro! Trato hecho, nos vemos a las cinco.', essentialNodeIds: ['da:aftale', 'da:ses', 'da:fem'] },
+    ],
+  },
 ];
 
 export type SeedContentFactory = (raw: RawSeedDialogue) => ContentItem;
@@ -1993,6 +2094,7 @@ export type SeedContentFactory = (raw: RawSeedDialogue) => ContentItem;
 export const DANISH_SEED_PROPER_NAMES: Readonly<Record<string, string>> = {
   Mikkel: 'nombre de chico',
   Antonio: 'nombre de chico',
+  Antonios: 'de Antonio',
   Spanien: 'España',
   Danmark: 'Dinamarca',
   København: 'Copenhague',

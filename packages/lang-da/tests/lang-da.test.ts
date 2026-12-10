@@ -414,4 +414,16 @@ describe('lang-da · Danish lemmatization & subtitle import (11.2)', () => {
     expect(content.sentences[0]).toMatchObject({ text: 'Hej Mikkel!', startMs: 2000, endMs: 4500 });
     expect(content.sentences[1]).toMatchObject({ text: 'Hun betalte for kaffen.', startMs: 5000, endMs: 8000 });
   });
+
+  test('provides a 3-episode graded miniseries with continuity and essential words (14.2)', () => {
+    const episodes = danishPack.seedContents
+      .filter((c) => c.sourceType === 'graded_story' && c.seriesId)
+      .sort((a, b) => (a.episodeNumber ?? 0) - (b.episodeNumber ?? 0));
+    expect(episodes).toHaveLength(3);
+    expect(episodes.map((e) => e.episodeNumber)).toEqual([1, 2, 3]);
+    expect(new Set(episodes.map((e) => e.seriesId)).size).toBe(1);
+    for (const ep of episodes) {
+      expect(ep.sentences.every((s) => (s.essentialNodeIds?.length ?? 0) >= 1)).toBe(true);
+    }
+  });
 });
