@@ -119,6 +119,9 @@ function ReaderContent({ contentId }: { contentId: string }) {
   const [issueKind, setIssueKind] = useState<'audio_mismatch' | 'translation' | 'other'>('audio_mismatch');
   const [issueNote, setIssueNote] = useState('');
   const [issueSaved, setIssueSaved] = useState(false);
+  const [interruptedIdx, setInterruptedIdx] = useState<number | null>(null);
+  const activeIdxRef = useRef(activeIdx);
+  activeIdxRef.current = activeIdx;
   const [preferSlowRecording, setPreferSlowRecording] = useState(false);
   const [hideText, setHideText] = useState(false);
   const [revealedSentenceIds, setRevealedSentenceIds] = useState<Set<string>>(new Set());
@@ -204,12 +207,14 @@ function ReaderContent({ contentId }: { contentId: string }) {
     recordedAudio.current?.pause();
     if (idx !== activeIdx) recorder.clearRecording();
     setActiveIdx(idx);
+    setInterruptedIdx(null);
     audio.play(
       sentences.map((s) => contentSentenceClip(s, pack.bcp47SpeechTag, recording.url, preferSlowRecording)),
       {
         loop,
         pauseBetweenMs: chainNext && !loop ? pauseSeconds * 1000 : 0,
         onStart: (offset) => setActiveIdx(idx + offset),
+        onInterrupted: () => setInterruptedIdx(activeIdxRef.current),
         onEnd: chainNext ? () => setListenPasses((n) => n + 1) : undefined,
       }
     );
@@ -590,6 +595,23 @@ function ReaderContent({ contentId }: { contentId: string }) {
         )}
       </div>
       {usesDeviceVoice && <p className="text-xs text-[var(--muted)]">Las frases sin archivo se leen con la voz danesa del dispositivo.</p>}
+      {interruptedIdx !== null && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--ink)]/30 bg-[var(--warm)] px-4 py-2.5 text-xs"
+        >
+          <span className="font-semibold text-[var(--ink)]">
+            Audio pausado al salir de la pestaña o cambiar la salida de audio.
+          </span>
+          <button
+            type="button"
+            onClick={() => playSentence(interruptedIdx, !shadowingMode, shadowingMode)}
+            className="inline-flex min-h-11 items-center rounded-full bg-[var(--ink)] px-4 font-bold text-white"
+          >
+            Seguir desde la frase {interruptedIdx + 1}
+          </button>
+        </div>
+      )}
       {audio.error && <p role="status" className="text-xs text-[var(--strand-output)]">{audio.error}</p>}
       {recorder.error && <p className="text-xs font-semibold text-[var(--strand-output)]">{recorder.error}</p>}
 

@@ -18,7 +18,13 @@ export function useAudioPlayback() {
 
   const play = (
     clips: readonly AudioClip[],
-    options: { loop?: boolean; pauseBetweenMs?: number; onStart?: (index: number) => void; onEnd?: () => void } = {}
+    options: {
+      loop?: boolean;
+      pauseBetweenMs?: number;
+      onStart?: (index: number) => void;
+      onInterrupted?: () => void;
+      onEnd?: () => void;
+    } = {}
   ) => {
     // Cancel first so replaying the current clip cannot clear the new playing state.
     stopPlayback();
@@ -29,6 +35,7 @@ export function useAudioPlayback() {
       loop: options.loop,
       pauseBetweenMs: options.pauseBetweenMs,
       onStart: options.onStart,
+      onInterrupted: options.onInterrupted,
       onFinish: (result) => {
         setIsPlaying(false);
         if (result === 'ended') options.onEnd?.();

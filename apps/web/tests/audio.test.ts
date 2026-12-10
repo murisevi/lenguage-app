@@ -86,6 +86,32 @@ test('pauseBetweenMs inserts a silent pause before advancing to the next clip (9
   expect(results).toEqual(['ended']);
 });
 
+test('mobile interruption pauses playback when page becomes hidden and fires onInterrupted (15.3)', async () => {
+  const originalDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const fakeDoc = new EventTarget() as EventTarget & { visibilityState: string };
+  fakeDoc.visibilityState = 'visible';
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: fakeDoc });
+
+  try {
+    let interrupted = 0;
+    const results: PlaybackResult[] = [];
+    playClips([{ url: '/a.mp3' }, { url: '/b.mp3' }], {
+      onInterrupted: () => {
+        interrupted += 1;
+      },
+      onFinish: (result) => results.push(result),
+    });
+    await Promise.resolve();
+    fakeDoc.visibilityState = 'hidden';
+    fakeDoc.dispatchEvent(new Event('visibilitychange'));
+    expect(interrupted).toBe(1);
+    expect(results).toEqual(['stopped']);
+  } finally {
+    if (originalDoc) Object.defineProperty(globalThis, 'document', originalDoc);
+    else Reflect.deleteProperty(globalThis, 'document');
+  }
+});
+
 test('a failed clip stops the sequence and reports one error', () => {
   const results: PlaybackResult[] = [];
   playClips([{ url: '/broken.mp3' }, { url: '/next.mp3' }], {

@@ -115,21 +115,48 @@ export function contentSentenceClip(
 
 export function playClips(
   clips: readonly AudioClip[],
-  { rate = 1, loop = false, pauseBetweenMs = 0, voiceTimeoutMs = DEFAULT_VOICE_LOAD_TIMEOUT_MS, onStart, onFinish }: {
+  { rate = 1, loop = false, pauseBetweenMs = 0, voiceTimeoutMs = DEFAULT_VOICE_LOAD_TIMEOUT_MS, onStart, onInterrupted, onFinish }: {
     rate?: number;
     loop?: boolean;
     /** Optional silent pause inserted between consecutive clips (e.g. 0, 1000, 2000, 4000 ms). */
     pauseBetweenMs?: number;
     voiceTimeoutMs?: number;
     onStart?: (index: number) => void;
+    onInterrupted?: () => void;
     onFinish: (result: PlaybackResult) => void;
   }
 ): PlaybackControls {
   stopPlayback();
   let activeMedia: HTMLAudioElement | undefined;
   let releaseClip: (() => void) | undefined;
+  const interruptionController = new AbortController();
   const stop = () => finish('stopped');
   stopCurrent = stop;
+
+  const handleInterrupt = () => {
+    if (stopCurrent !== stop) return;
+    onInterrupted?.();
+    finish('stopped');
+  };
+
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener(
+      'visibilitychange',
+      () => {
+        if (document.visibilityState === 'hidden') handleInterrupt();
+      },
+      { signal: interruptionController.signal }
+    );
+  }
+  if (
+    typeof navigator !== 'undefined' &&
+    navigator.mediaDevices &&
+    typeof navigator.mediaDevices.addEventListener === 'function'
+  ) {
+    navigator.mediaDevices.addEventListener('devicechange', handleInterrupt, {
+      signal: interruptionController.signal,
+    });
+  }
 
   function setRate(next: number) {
     if (stopCurrent !== stop) return;
@@ -143,6 +170,7 @@ export function playClips(
   function finish(result: PlaybackResult) {
     if (stopCurrent !== stop) return;
     stopCurrent = undefined;
+    interruptionController.abort();
     releaseClip?.();
     onFinish(result);
   }
