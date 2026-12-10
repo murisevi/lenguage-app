@@ -11,6 +11,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { HabitSettings } from '../components/HabitSettings.tsx';
 import { toLocalDayKey } from '@lenguage/core';
 import { FeedbackCard } from '../components/WritingPractice.tsx';
 import {
@@ -654,6 +655,8 @@ export function ProgressPage() {
           </ul>
         )}
       </section>
+
+      <HabitSettings />
 
       {/* Settings & Sync */}
       <div className="grid grid-cols-1 gap-5 md:grid-cols-2">

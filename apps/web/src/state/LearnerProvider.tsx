@@ -213,6 +213,9 @@ function clampPreferencesPatch(patch: Partial<LearnerPreferences>): Partial<Lear
   if (clean.desiredRetentionProductive !== undefined) {
     clean.desiredRetentionProductive = Math.min(0.97, Math.max(0.7, clean.desiredRetentionProductive));
   }
+  if (clean.weeklyGoalTarget !== undefined) {
+    clean.weeklyGoalTarget = Math.min(1500, Math.max(1, Math.round(clean.weeklyGoalTarget)));
+  }
   return clean;
 }
 
