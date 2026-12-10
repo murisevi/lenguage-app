@@ -262,6 +262,7 @@ export function projectLearnerState(
   const productionSubmissions: LearnerProjection['productionSubmissions'] = [];
   const feedbackBySubmission = new Map<string, WritingFeedback>();
   const customNodes: LearnerProjection['customNodes'] = new Map();
+  const unitProgress: LearnerProjection['unitProgress'] = new Map();
 
   const offsetMinutes = options.timeZoneOffsetMinutes ?? now.getTimezoneOffset();
   const offsetMs = offsetMinutes * MS_PER_MINUTE;
@@ -619,6 +620,30 @@ export function projectLearnerState(
         break;
       }
 
+      case 'unit_progress_saved': {
+        const { unitId, stepId, practiceIdx, practiceResults, sentenceIdx, draft, activeMs } = event.payload;
+        const previous = unitProgress.get(unitId);
+        let otherDraft = previous?.otherDraft;
+        const text = draft?.trim() ? draft : undefined;
+        if (previous?.draft?.trim() && previous.deviceId !== event.deviceId && previous.draft !== text) {
+          otherDraft = { text: previous.draft, deviceId: previous.deviceId, updatedAt: previous.updatedAt };
+        }
+        if (otherDraft && (otherDraft.text === text || otherDraft.deviceId === event.deviceId)) otherDraft = undefined;
+        unitProgress.set(unitId, {
+          unitId,
+          stepId,
+          practiceIdx,
+          practiceResults: practiceResults ?? {},
+          sentenceIdx,
+          draft: text,
+          activeMs,
+          updatedAt: event.createdAt,
+          deviceId: event.deviceId,
+          otherDraft,
+        });
+        break;
+      }
+
       case 'mission_attempt': {
         const mins = Math.min(Math.max(event.payload.durationMs / MS_PER_MINUTE, 0.1), 5);
         creditMinutes(eventMs, dayNum, 'input', mins, 'practice');
@@ -628,6 +653,7 @@ export function projectLearnerState(
       case 'course_unit_completed': {
         const { unitId, durationMs, outcome, practiceScore, timing } = event.payload;
         completedUnitIds.add(unitId);
+        unitProgress.delete(unitId);
         unitLastCompletedAt.set(unitId, event.createdAt);
         const status: UnitStatus =
           outcome === 'skipped'
@@ -778,5 +804,6 @@ export function projectLearnerState(
     syncedPreferences,
     productionSubmissions: productionSubmissions.reverse(),
     customNodes,
+    unitProgress,
   };
 }

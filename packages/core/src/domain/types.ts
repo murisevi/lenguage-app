@@ -535,6 +535,22 @@ export interface MissionAttemptEvent extends BaseLearningEvent {
   };
 }
 
+/** Where the learner is inside a course unit, saved so another device can continue it. */
+export interface UnitProgressSavedEvent extends BaseLearningEvent {
+  kind: 'unit_progress_saved';
+  payload: {
+    unitId: string;
+    stepId: string;
+    practiceIdx: number;
+    practiceResults?: Record<string, boolean>;
+    /** Last dialogue sentence played. */
+    sentenceIdx?: number;
+    /** Unsent text of the writing step. */
+    draft?: string;
+    activeMs: number;
+  };
+}
+
 export type LearningEvent =
   | CardEnrolledEvent
   | RecallReviewEvent
@@ -552,7 +568,8 @@ export type LearningEvent =
   | PreferencesUpdatedEvent
   | SessionCompletedEvent
   | CourseUnitCompletedEvent
-  | MissionAttemptEvent;
+  | MissionAttemptEvent
+  | UnitProgressSavedEvent;
 
 // ============================================================================
 // Learner Preferences & Projections
@@ -713,6 +730,22 @@ export interface LearnerProjection {
   productionSubmissions: ProductionSubmissionView[];
   /** Learner glosses for words outside the pack lexicon, latest annotation wins. */
   customNodes: Map<NodeId, { display: string; glossEs: string }>;
+  /** Units started and not finished since, with the latest saved position. */
+  unitProgress: Map<string, UnitProgressView>;
+}
+
+export interface UnitProgressView {
+  unitId: string;
+  stepId: string;
+  practiceIdx: number;
+  practiceResults: Record<string, boolean>;
+  sentenceIdx?: number;
+  draft?: string;
+  activeMs: number;
+  updatedAt: string;
+  deviceId: DeviceId;
+  /** A different draft saved by another device, kept so neither text is lost. */
+  otherDraft?: { text: string; deviceId: DeviceId; updatedAt: string };
 }
 
 export interface ProductionSubmissionView {

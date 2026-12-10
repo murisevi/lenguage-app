@@ -165,6 +165,9 @@ interface WritingPracticeProps {
   starterFrames?: string[];
   wordBank?: string[];
   onSubmitted?: () => void;
+  /** Draft restored from a saved position (another session or device). */
+  initialText?: string;
+  onDraftChange?: (text: string) => void;
 }
 
 interface SentWritingState {
@@ -187,9 +190,16 @@ export function WritingPractice({
   starterFrames,
   wordBank,
   onSubmitted,
+  initialText,
+  onDraftChange,
 }: WritingPracticeProps) {
   const { pack, projection, submitWriting } = useLearner();
-  const [text, setText] = useState('');
+  const [text, setText] = useState(initialText ?? '');
+  const onDraftChangeRef = useRef(onDraftChange);
+  onDraftChangeRef.current = onDraftChange;
+  useEffect(() => {
+    onDraftChangeRef.current?.(text);
+  }, [text]);
   const [sending, setSending] = useState(false);
   const [slow, setSlow] = useState(false);
   const [sent, setSent] = useState<SentWritingState | null>(null);

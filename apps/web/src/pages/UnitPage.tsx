@@ -104,6 +104,7 @@ function UnitRunner({ unitId }: { unitId: string }) {
     enrollNodes,
     completeContentWithImplicitExposures,
     recordCourseUnitCompleted,
+    deviceId,
   } = useLearner();
 
   const entry = useMemo(() => findCourseUnit(pack, unitId), [pack, unitId]);
@@ -126,6 +127,9 @@ function UnitRunner({ unitId }: { unitId: string }) {
     [entry?.unit.keyNodeIds, nodeMap]
   );
 
+  // Position saved earlier on this or another device (cleared once the unit is finished).
+  const savedProgress = useMemo(() => projection.unitProgress.get(unitId), [unitId]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const steps = useMemo<{ id: UnitStepId; label: string }[]>(() => {
     if (!entry) return [];
     const list: { id: UnitStepId; label: string }[] = [];
@@ -139,7 +143,7 @@ function UnitRunner({ unitId }: { unitId: string }) {
 
   const completingRef = useRef(false);
 
-  const [stepIdx, setStepIdx] = useState(0);
+  const [stepIdx, setStepIdx] = useState(() => Math.max(0, steps.findIndex((step) => step.id === savedProgress?.stepId)));
   const [completedState, setCompletedState] = useState<{
     outcome: 'completed' | 'skipped' | 'tested_out';
     enrolledIds: NodeId[];
@@ -152,11 +156,11 @@ function UnitRunner({ unitId }: { unitId: string }) {
   const [check, setCheck] = useState<'idle' | 'running' | 'failed'>('idle');
 
   // Guided practice state
-  const [practiceIdx, setPracticeIdx] = useState(0);
+  const [practiceIdx, setPracticeIdx] = useState(() => savedProgress?.practiceIdx ?? 0);
   const [selectedChoice, setSelectedChoice] = useState<number | null>(null);
   const [builtOrder, setBuiltOrder] = useState<number[]>([]);
   const [practiceChecked, setPracticeChecked] = useState<{ correct: boolean } | null>(null);
-  const [practiceResults, setPracticeResults] = useState<Record<string, boolean>>({});
+  const [practiceResults, setPracticeResults] = useState<Record<string, boolean>>(() => savedProgress?.practiceResults ?? {});
 
   // Dialogue step state
   const [preferSlow, setPreferSlow] = useState(false);
@@ -169,9 +173,51 @@ function UnitRunner({ unitId }: { unitId: string }) {
 
   // Production step state
   const [prodSubmitted, setProdSubmitted] = useState(false);
+  const [sentenceIdx, setSentenceIdx] = useState(() => savedProgress?.sentenceIdx ?? 0);
+  const draftRef = useRef(savedProgress?.draft ?? '');
+  const [restoredDraft, setRestoredDraft] = useState(savedProgress?.draft);
+  const [otherDraft, setOtherDraft] = useState(savedProgress?.otherDraft);
+  const resumedFrom = useRef(savedProgress);
 
   // Active study time per step: only while visible, idle stretches capped.
   const timerRef = useRef(createActiveTimer());
+  const finishedRef = useRef(false);
+  const lastSavedRef = useRef('');
+  const saveProgress = (force = false) => {
+    if (finishedRef.current || !entry || projection.completedUnitIds.has(entry.unit.id)) return;
+    const payload = {
+      unitId,
+      stepId: steps[stepIdx]?.id ?? 'theory',
+      practiceIdx,
+      practiceResults,
+      sentenceIdx,
+      draft: draftRef.current.trim() ? draftRef.current.slice(0, 2000) : undefined,
+      activeMs: Math.round((savedProgress?.activeMs ?? 0) + timerRef.current.totalMs()),
+    };
+    const signature = JSON.stringify({ ...payload, activeMs: 0 });
+    if (!force && signature === lastSavedRef.current) return;
+    // Nothing done yet: opening a unit is not progress.
+    if (!savedProgress && stepIdx === 0 && practiceIdx === 0 && !payload.draft && Object.keys(practiceResults).length === 0) return;
+    lastSavedRef.current = signature;
+    void appendEvent({ kind: 'unit_progress_saved', payload });
+  };
+  const saveProgressRef = useRef(saveProgress);
+  saveProgressRef.current = saveProgress;
+  useEffect(() => {
+    saveProgressRef.current();
+  }, [stepIdx, practiceIdx]);
+  useEffect(() => {
+    const onHide = () => {
+      if (document.hidden) saveProgressRef.current();
+    };
+    document.addEventListener('visibilitychange', onHide);
+    const interval = window.setInterval(() => saveProgressRef.current(), 20_000);
+    return () => {
+      document.removeEventListener('visibilitychange', onHide);
+      window.clearInterval(interval);
+      saveProgressRef.current();
+    };
+  }, []);
   const currentStepId = steps[stepIdx]?.id ?? 'start';
   useEffect(() => {
     timerRef.current.setStep(currentStepId);
@@ -232,13 +278,15 @@ function UnitRunner({ unitId }: { unitId: string }) {
   const finishUnit = async (outcome: 'completed' | 'skipped' | 'tested_out') => {
     if (completingRef.current) return;
     completingRef.current = true;
+    finishedRef.current = true;
     setSaving(true);
     try {
       audio.stop();
       recorder.clearRecording();
       // The dialogue and the writing credit their own minutes: the unit event only adds the rest.
       const byStep = timerRef.current.byStep();
-      const activeMs = Object.values(byStep).reduce((sum, ms) => sum + ms, 0);
+      // Time spent before resuming (on this or another device) counts too.
+      const activeMs = Object.values(byStep).reduce((sum, ms) => sum + ms, 0) + (resumedFrom.current?.activeMs ?? 0);
       const dialogueMs = dialogue && outcome === 'completed' ? Math.max(30_000, byStep.dialogue ?? 0) : 0;
       const productionMs = prodSubmitted ? (byStep.production ?? 0) : 0;
       const unitOnlyMs = Math.max(0, activeMs - dialogueMs - productionMs);
@@ -589,6 +637,15 @@ function UnitRunner({ unitId }: { unitId: string }) {
           </button>
         )}
       </div>
+
+      {resumedFrom.current && (
+        <p role="status" className="rounded-2xl bg-[var(--warm)] px-4 py-2.5 text-xs font-semibold">
+          Retomas donde lo dejaste
+          {resumedFrom.current.deviceId !== deviceId ? ' en otro dispositivo' : ''}:{' '}
+          {steps.find((step) => step.id === resumedFrom.current?.stepId)?.label ?? 'inicio'}
+          {resumedFrom.current.draft ? ' · con tu borrador' : ''}.
+        </p>
+      )}
 
       {/* Clickable Step Stepper */}
       <nav aria-label="Pasos de la unidad" className="flex gap-1.5 overflow-x-auto pb-1">
@@ -1141,7 +1198,8 @@ function UnitRunner({ unitId }: { unitId: string }) {
                   audio.stop();
                 } else {
                   audio.play(
-                    dialogue.sentences.map((s) => sentenceClip(s, pack.bcp47SpeechTag, preferSlow))
+                    dialogue.sentences.map((s) => sentenceClip(s, pack.bcp47SpeechTag, preferSlow)),
+                    { onStart: (index) => setSentenceIdx(index) }
                   );
                 }
               }}
@@ -1150,6 +1208,21 @@ function UnitRunner({ unitId }: { unitId: string }) {
               {audio.isPlaying ? <Square className="h-3.5 w-3.5" /> : <Volume2 className="h-4 w-4" />}
               {audio.isPlaying ? 'Detener' : 'Escuchar todo'}
             </button>
+
+            {!audio.isPlaying && sentenceIdx > 0 && sentenceIdx < dialogue.sentences.length && (
+              <button
+                type="button"
+                onClick={() =>
+                  audio.play(
+                    dialogue.sentences.slice(sentenceIdx).map((s) => sentenceClip(s, pack.bcp47SpeechTag, preferSlow)),
+                    { onStart: (index) => setSentenceIdx(sentenceIdx + index) }
+                  )
+                }
+                className="inline-flex h-10 items-center gap-2 rounded-full border border-[var(--ink)] px-4 text-xs font-bold"
+              >
+                Seguir desde la frase {sentenceIdx + 1}
+              </button>
+            )}
 
             <button
               type="button"
@@ -1208,7 +1281,7 @@ function UnitRunner({ unitId }: { unitId: string }) {
                     type="button"
                     aria-label="Escuchar frase"
                     onClick={() =>
-                      audio.play([sentenceClip(s, pack.bcp47SpeechTag, preferSlow)])
+                      (setSentenceIdx(s.idx), audio.play([sentenceClip(s, pack.bcp47SpeechTag, preferSlow)]))
                     }
                     className="flex h-9 w-9 flex-none items-center justify-center rounded-full border border-[var(--ink)] bg-[var(--strand-fluency)]"
                   >
@@ -1353,7 +1426,30 @@ function UnitRunner({ unitId }: { unitId: string }) {
             starterFrames={unit.production.starterFrames}
             wordBank={unit.production.wordBank}
             onSubmitted={() => setProdSubmitted(true)}
+            key={restoredDraft ?? ''}
+            initialText={restoredDraft}
+            onDraftChange={(text) => {
+              draftRef.current = text;
+            }}
           />
+          {otherDraft && (
+            <div className="rounded-2xl border border-dashed border-[var(--ink)] bg-[var(--bg)] p-3 text-xs">
+              <p className="font-bold">Otro dispositivo guardó un borrador distinto:</p>
+              <p lang={pack.id} className="mt-1 whitespace-pre-line">{otherDraft.text}</p>
+              <button
+                type="button"
+                onClick={() => {
+                  const current = draftRef.current;
+                  setRestoredDraft(otherDraft.text);
+                  draftRef.current = otherDraft.text;
+                  setOtherDraft(current.trim() ? { ...otherDraft, text: current } : undefined);
+                }}
+                className="mt-2 inline-flex min-h-11 items-center rounded-full border border-[var(--ink)] px-4 font-bold"
+              >
+                Usar este borrador
+              </button>
+            </div>
+          )}
 
           <div className="mt-auto pt-4">
             <button

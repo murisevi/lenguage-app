@@ -247,3 +247,39 @@ describe('missions with reserved check material (2.1)', () => {
     expect(state.results.baseline).toEqual({ attempts: 2, firstTryCorrect: 0 });
   });
 });
+
+describe('unit progress across devices (3.1)', () => {
+  const save = (createdAt: string, deviceId: string, stepId: string, draft?: string): LearningEvent => ({
+    ...at(createdAt, deviceId),
+    kind: 'unit_progress_saved',
+    payload: { unitId: 'u1', stepId, practiceIdx: 2, practiceResults: { a: true }, sentenceIdx: 3, draft, activeMs: 300_000 },
+  });
+
+  test('the latest save wins and completing the unit clears it', () => {
+    const state = project([save('2026-12-09T20:00:00Z', 'pc-1', 'practice'), save('2026-12-10T08:00:00Z', 'iphone-1', 'dialogue')]);
+    expect(state.unitProgress.get('u1')).toMatchObject({ stepId: 'dialogue', deviceId: 'iphone-1', sentenceIdx: 3, practiceResults: { a: true } });
+    const done = project([
+      save('2026-12-09T20:00:00Z', 'pc-1', 'practice'),
+      { ...at('2026-12-10T09:00:00Z'), kind: 'course_unit_completed', payload: { unitId: 'u1', durationMs: 60_000, outcome: 'completed', timing: 'active' } },
+    ]);
+    expect(done.unitProgress.has('u1')).toBe(false);
+  });
+
+  test('two devices with different drafts keep both', () => {
+    const state = project([
+      save('2026-12-10T08:00:00Z', 'pc-1', 'production', 'Jeg hedder Ana og jeg bor i'),
+      save('2026-12-10T08:01:00Z', 'iphone-1', 'production', 'Jeg bor i Aarhus.'),
+    ]);
+    const progress = state.unitProgress.get('u1')!;
+    expect(progress.draft).toBe('Jeg bor i Aarhus.');
+    expect(progress.otherDraft).toMatchObject({ text: 'Jeg hedder Ana og jeg bor i', deviceId: 'pc-1' });
+  });
+
+  test('saves from the same device simply replace the draft', () => {
+    const state = project([
+      save('2026-12-10T08:00:00Z', 'pc-1', 'production', 'Jeg'),
+      save('2026-12-10T08:01:00Z', 'pc-1', 'production', 'Jeg hedder Ana.'),
+    ]);
+    expect(state.unitProgress.get('u1')?.otherDraft).toBeUndefined();
+  });
+});
