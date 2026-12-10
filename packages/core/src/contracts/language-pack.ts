@@ -40,9 +40,19 @@ export interface AnswerCheckResult {
 export interface ProficiencyMilestone {
   id: string;
   label: string;
+  /** Summary of the levels, e.g. «A1 escrito · A2+ oral». */
   cefr: string;
+  /** Rough vocabulary size for the milestone: a guide, not an exam requirement. */
   targetKnownNodes: number;
   descriptionEs: string;
+  /** Level of each part of an official exam, as its authority states it. */
+  levels?: { partEs: string; cefr: string }[];
+  /** Things the learner will be able to do, matching the tasks of the exam. */
+  canDoEs?: string[];
+  /** Official page the levels and tasks were taken from. */
+  sourceUrl?: string;
+  /** Day the levels were last checked against `sourceUrl` (YYYY-MM-DD). */
+  reviewedOn?: string;
 }
 
 export interface DictationItem {

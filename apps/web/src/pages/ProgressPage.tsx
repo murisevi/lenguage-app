@@ -509,11 +509,43 @@ export function ProgressPage() {
               </h2>
               <p className="text-xs text-[var(--muted)]">{nextMilestone.descriptionEs}</p>
             </div>
-            <span className="text-sm font-bold tabular-nums">
+            <span className="text-sm font-bold tabular-nums" title="Palabras conocidas / recuento orientativo">
               {INTEGER_FORMATTER.format(projection.knownCount)} /{' '}
-              {INTEGER_FORMATTER.format(nextMilestone.targetKnownNodes)}
+              {INTEGER_FORMATTER.format(nextMilestone.targetKnownNodes)} palabras
             </span>
           </div>
+          {nextMilestone.levels && (
+            <ul className="mt-3 flex flex-wrap gap-2" aria-label="Nivel por parte de la prueba">
+              {nextMilestone.levels.map((level) => (
+                <li key={level.partEs} className="rounded-full bg-[var(--bg)] px-3 py-1 text-xs font-bold">
+                  {level.partEs}: {level.cefr}
+                </li>
+              ))}
+            </ul>
+          )}
+          {nextMilestone.canDoEs && (
+            <div className="mt-3">
+              <p className="text-xs font-bold">Qué podrás hacer</p>
+              <ul className="mt-1 list-disc pl-5 text-xs text-[var(--muted)]">
+                {nextMilestone.canDoEs.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <p className="mt-3 text-[11px] text-[var(--muted)]">
+            El recuento de palabras es orientativo y no lo exige ninguna prueba. El curso actual enseña{' '}
+            {INTEGER_FORMATTER.format(pack.nodes.length)} palabras y expresiones.
+            {nextMilestone.sourceUrl && (
+              <>
+                {' '}Niveles y tareas según la{' '}
+                <a href={nextMilestone.sourceUrl} target="_blank" rel="noreferrer" className="font-bold underline">
+                  ficha oficial
+                </a>
+                {nextMilestone.reviewedOn ? `, revisada el ${new Intl.DateTimeFormat('es-ES', { dateStyle: 'long' }).format(new Date(`${nextMilestone.reviewedOn}T12:00:00`))}` : ''}.
+              </>
+            )}
+          </p>
           <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-[var(--border)]">
             <div
               className="h-full rounded-full bg-[var(--strand-input)] transition-all"
