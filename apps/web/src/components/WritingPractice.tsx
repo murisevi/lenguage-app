@@ -2,6 +2,7 @@ import { AlertCircle, CloudOff, Plus, Send, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { makeCardKey, type WritingFeedback, type WritingIssueKind } from '@lenguage/core';
 import { useLearner } from '../state/LearnerProvider.tsx';
+import { buildShareableTask } from '../state/shareTask.ts';
 import { RewriteFromMemory } from './RewriteFromMemory.tsx';
 
 const MAX_WRITING_LENGTH = 2000;
@@ -211,6 +212,7 @@ export function WritingPractice({
   const [sent, setSent] = useState<SentWritingState | null>(null);
   const [showScaffold, setShowScaffold] = useState(true);
   const [rewriting, setRewriting] = useState(false);
+  const [sharedNotice, setSharedNotice] = useState<string | null>(null);
   const startedAt = useRef<number | null>(null);
   const sendingRef = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -301,9 +303,31 @@ export function WritingPractice({
           )}
           <button
             type="button"
+            onClick={async () => {
+              const md = buildShareableTask({
+                taskId: sent.submissionId,
+                titleEs: 'Práctica escrita',
+                promptEs: prompt,
+                responseText: sent.responseText,
+                languageId: pack.id,
+              });
+              try {
+                await navigator.clipboard.writeText(md);
+                setSharedNotice('Copiado para compartir con profesor o tándem.');
+              } catch {
+                setSharedNotice('No se pudo copiar al portapapeles.');
+              }
+            }}
+            className="min-h-11 rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-xs font-bold"
+          >
+            Compartir con profesor o tándem
+          </button>
+          <button
+            type="button"
             onClick={() => {
               setSent(null);
               setRewriting(false);
+              setSharedNotice(null);
               setText('');
               startedAt.current = null;
             }}
@@ -312,6 +336,7 @@ export function WritingPractice({
             Escribir otra respuesta
           </button>
         </div>
+        {sharedNotice && <p role="status" className="text-xs font-semibold text-[var(--strand-study)]">{sharedNotice}</p>}
       </div>
     );
   }

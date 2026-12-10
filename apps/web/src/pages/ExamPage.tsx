@@ -1,8 +1,9 @@
 import { Link } from '@tanstack/react-router';
-import { ArrowLeft, CheckCircle2, ExternalLink, FileCheck2 } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Copy, ExternalLink, FileCheck2, MessageSquarePlus } from 'lucide-react';
 import { useState } from 'react';
 import type { ExamSkill } from '@lenguage/core';
 import { useLearner } from '../state/LearnerProvider.tsx';
+import { buildShareableTask, parseObservation } from '../state/shareTask.ts';
 
 const SKILL_LABEL: Record<ExamSkill, string> = {
   reading: 'Lectura',
@@ -25,8 +26,59 @@ export function ExamPage() {
   const [rubric, setRubric] = useState<Record<string, 0 | 1 | 2>>({});
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
+  const [shareMsg, setShareMsg] = useState<string | null>(null);
+  const [obsDraft, setObsDraft] = useState('');
+  const [obsFrom, setObsFrom] = useState('');
+  const [obsStatus, setObsStatus] = useState<string | null>(null);
 
   const active = tasks.find((t) => t.id === selectedId) ?? tasks[0];
+
+  const handleShareTask = async (taskId: string, titleEs: string, promptEs: string, text: string) => {
+    const md = buildShareableTask({
+      taskId,
+      titleEs,
+      promptEs,
+      responseText: text,
+      languageId: pack.id,
+    });
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(md);
+        setShareMsg('Tarea copiada en formato Markdown + JSON para compartir con tu profesor o tándem.');
+        return;
+      }
+    } catch {
+      // fall back to download
+    }
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `klang-tarea-${taskId}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setShareMsg('Archivo .md descargado para compartir.');
+  };
+
+  const handleImportObservation = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const parsed = parseObservation(obsDraft, active?.id, obsFrom.trim() || 'Profesor / tándem');
+    if (!parsed) {
+      setObsStatus('No se pudo leer la observación. Pega el bloque JSON o escribe la nota.');
+      return;
+    }
+    await appendEvent({
+      kind: 'tutor_observation',
+      payload: {
+        taskId: parsed.taskId,
+        noteEs: parsed.noteEs,
+        from: obsFrom.trim() || parsed.from,
+      },
+    });
+    setObsDraft('');
+    setObsFrom('');
+    setObsStatus('Observación guardada. Aparecerá en Hoy para tu próxima sesión.');
+  };
 
   const handleSaveAttempt = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -178,11 +230,82 @@ export function ExamPage() {
                 <CheckCircle2 className="h-4 w-4" />
                 {saving ? 'Guardando…' : 'Guardar en carpeta de evidencias'}
               </button>
+              {responseText.trim() && (
+                <button
+                  type="button"
+                  onClick={() => void handleShareTask(active.id, active.titleEs, active.instructionsEs, responseText)}
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-[var(--ink)] bg-[var(--surface)] px-4 text-xs font-bold text-[var(--ink)]"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  Exportar a profesor o tándem
+                </button>
+              )}
               {savedMsg && <p role="status" className="text-xs font-semibold text-[var(--ink)]">{savedMsg}</p>}
+              {shareMsg && <p role="status" className="text-xs font-semibold text-[var(--strand-study)]">{shareMsg}</p>}
             </div>
           </form>
         </section>
       )}
+
+      {/* Import observation from a teacher or tandem partner (13.2) */}
+      <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
+        <h2 className="flex items-center gap-2 font-display text-lg font-extrabold">
+          <MessageSquarePlus className="h-5 w-5 text-[var(--strand-input)]" />
+          Traer observación de profesor o tándem
+        </h2>
+        <p className="mt-1 text-xs text-[var(--muted)]">
+          Pega el bloque JSON o el comentario que te devolvió otra persona. Se guardará y aparecerá en Hoy en tu siguiente sesión.
+        </p>
+        <form className="mt-3 flex flex-col gap-3" onSubmit={(e) => void handleImportObservation(e)}>
+          <label className="flex flex-col gap-1 text-xs font-bold">
+            ¿Quién la envía? (opcional si viene en el JSON)
+            <input
+              type="text"
+              maxLength={120}
+              value={obsFrom}
+              onChange={(e) => setObsFrom(e.target.value)}
+              placeholder="Ej. Mette (tándem) o Profesora"
+              className="h-11 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-sm font-normal"
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-xs font-bold">
+            Observación o bloque JSON
+            <textarea
+              rows={4}
+              value={obsDraft}
+              onChange={(e) => setObsDraft(e.target.value)}
+              placeholder='Pega aquí la respuesta de tu profesor o el JSON {"taskId":"…","from":"…","noteEs":"…"}'
+              className="rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-3 text-xs font-normal"
+            />
+          </label>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="submit"
+              disabled={!obsDraft.trim()}
+              className="inline-flex min-h-11 items-center rounded-full bg-[var(--ink)] px-5 text-xs font-bold text-white disabled:opacity-40"
+            >
+              Guardar observación
+            </button>
+            {obsStatus && <p role="status" className="text-xs font-semibold text-[var(--ink)]">{obsStatus}</p>}
+          </div>
+        </form>
+
+        {projection.tutorObservations.length > 0 && (
+          <ul className="mt-4 divide-y divide-[var(--border)] text-xs">
+            {projection.tutorObservations.slice(0, 6).map((obs) => (
+              <li key={obs.eventId} className="flex flex-col gap-1 py-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold">{obs.from} · {obs.taskId}</span>
+                  <span className="text-[var(--muted)]">
+                    {new Date(obs.createdAt).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })}
+                  </span>
+                </div>
+                <p className="text-[var(--ink)]">{obs.noteEs}</p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
       {/* Evidence Folder */}
       <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">

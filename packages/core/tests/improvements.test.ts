@@ -711,4 +711,20 @@ describe('exam tasks and evidence folder (13.1)', () => {
     expect(state.examAttempts[0]!.taskId).toBe('da-exam-pd1-notice');
     expect(state.examAttempts[1]!.rubric).toEqual({ info: 1, v2: 2, spelling: 2 });
   });
+
+  test('projects tutor_observation newest first (13.2)', () => {
+    const state = project([
+      {
+        ...at('2026-12-09T10:00:00.000Z'),
+        kind: 'tutor_observation',
+        payload: { taskId: 'da-exam-pd1-form', noteEs: 'Cuida V2.', from: 'Mette' },
+      },
+    ]);
+    expect(state.tutorObservations).toHaveLength(1);
+    expect(state.tutorObservations[0]).toMatchObject({
+      taskId: 'da-exam-pd1-form',
+      noteEs: 'Cuida V2.',
+      from: 'Mette',
+    });
+  });
 });

@@ -309,6 +309,28 @@ export function TodayPage() {
         }}
       />
 
+      {projection.tutorObservations.length > 0 && (() => {
+        const latest = projection.tutorObservations[0]!;
+        const ageDays = (now.getTime() - Date.parse(latest.createdAt)) / 86_400_000;
+        if (ageDays > 14) return null;
+        return (
+          <section
+            aria-label="Observación de profesor o tándem"
+            className="flex flex-col gap-1.5 rounded-3xl border border-[var(--ink)]/30 bg-[var(--warm)] p-4 text-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-bold text-[var(--ink)]">
+                Observación de {latest.from}
+              </span>
+              <Link to="/exam" className="font-bold underline">
+                Ver en carpeta
+              </Link>
+            </div>
+            <p className="text-sm text-[var(--ink)]">{latest.noteEs}</p>
+          </section>
+        );
+      })()}
+
       {pack.situations && pack.situations.length > 0 && (
         <div className="flex flex-wrap gap-2">
           <Link

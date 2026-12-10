@@ -271,6 +271,7 @@ export function projectLearnerState(
   const collections: LearnerProjection['collections'] = new Map();
   const fieldLogs: LearnerProjection['fieldLogs'] = [];
   const examAttempts: LearnerProjection['examAttempts'] = [];
+  const tutorObservations: LearnerProjection['tutorObservations'] = [];
 
   const offsetMinutes = options.timeZoneOffsetMinutes ?? now.getTimezoneOffset();
   const offsetMs = offsetMinutes * MS_PER_MINUTE;
@@ -737,6 +738,18 @@ export function projectLearnerState(
         break;
       }
 
+      case 'tutor_observation': {
+        const { taskId, noteEs, from } = event.payload;
+        tutorObservations.push({
+          eventId: event.eventId,
+          taskId,
+          noteEs: noteEs.trim(),
+          from: from.trim(),
+          createdAt: event.createdAt,
+        });
+        break;
+      }
+
       case 'course_unit_completed': {
         const { unitId, durationMs, outcome, practiceScore, timing } = event.payload;
         completedUnitIds.add(unitId);
@@ -903,5 +916,6 @@ export function projectLearnerState(
     collections,
     fieldLogs: fieldLogs.reverse(),
     examAttempts: examAttempts.reverse(),
+    tutorObservations: tutorObservations.reverse(),
   };
 }

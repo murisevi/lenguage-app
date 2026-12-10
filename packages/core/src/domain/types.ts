@@ -671,6 +671,16 @@ export interface ExamTaskAttemptEvent extends BaseLearningEvent {
   };
 }
 
+/** Observation imported from a human teacher or language-tandem partner. */
+export interface TutorObservationEvent extends BaseLearningEvent {
+  kind: 'tutor_observation';
+  payload: {
+    taskId: string;
+    noteEs: string;
+    from: string;
+  };
+}
+
 export type LearningEvent =
   | CardEnrolledEvent
   | RecallReviewEvent
@@ -696,7 +706,8 @@ export type LearningEvent =
   | GistSelfReportEvent
   | SentenceSavedEvent
   | FieldLogEvent
-  | ExamTaskAttemptEvent;
+  | ExamTaskAttemptEvent
+  | TutorObservationEvent;
 
 // ============================================================================
 // Learner Preferences & Projections
@@ -882,6 +893,14 @@ export interface LearnerProjection {
     taskId: string;
     responseText?: string;
     rubric: Record<string, 0 | 1 | 2>;
+    createdAt: string;
+  }[];
+  /** Observations brought back from a teacher or tandem partner, newest first. */
+  tutorObservations: {
+    eventId: EventId;
+    taskId: string;
+    noteEs: string;
+    from: string;
     createdAt: string;
   }[];
 }
