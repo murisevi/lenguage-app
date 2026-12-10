@@ -94,3 +94,29 @@ export const mediaFiles = pgTable(
   },
   (table) => [primaryKey({ columns: [table.userId, table.id] })]
 );
+
+/** One-time 8-character pairing codes (stored hashed) valid for 10 minutes. */
+export const pairingCodes = pgTable('pairing_codes', {
+  codeHash: text('code_hash').primaryKey(),
+  userId: text('user_id').notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  consumedAt: timestamp('consumed_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+/** Revocable per-device API tokens (stored hashed) issued by device pairing. */
+export const pairedDevices = pgTable(
+  'paired_devices',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull(),
+    name: text('name').notNull(),
+    tokenHash: text('token_hash').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  },
+  (table) => [
+    uniqueIndex('paired_devices_token_hash_uidx').on(table.tokenHash),
+    index('paired_devices_user_idx').on(table.userId),
+  ]
+);

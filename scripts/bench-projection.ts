@@ -5,7 +5,7 @@
  *   bun run scripts/bench-projection.ts
  */
 
-import { projectLearnerState, type LearningEvent } from '../packages/core/src/index.ts';
+import { DEFAULT_LEARNER_PREFERENCES, projectLearnerState, type LearningEvent } from '../packages/core/src/index.ts';
 
 function buildSyntheticEvents(count: number): LearningEvent[] {
   const startMs = Date.parse('2025-01-01T08:00:00.000Z');
@@ -75,12 +75,12 @@ const sizes = [1_000, 10_000, 50_000];
 const now = new Date('2026-12-10T12:00:00.000Z');
 
 // Warmup JIT
-projectLearnerState(buildSyntheticEvents(200), { now, timeZoneOffsetMinutes: 0 });
+projectLearnerState(buildSyntheticEvents(200), DEFAULT_LEARNER_PREFERENCES, now, { timeZoneOffsetMinutes: 0 });
 
 for (const size of sizes) {
   const events = buildSyntheticEvents(size);
   const t0 = performance.now();
-  const projection = projectLearnerState(events, { now, timeZoneOffsetMinutes: 0 });
+  const projection = projectLearnerState(events, DEFAULT_LEARNER_PREFERENCES, now, { timeZoneOffsetMinutes: 0 });
   const elapsedMs = performance.now() - t0;
   console.log(
     `${String(size).padStart(6)} events -> ${elapsedMs.toFixed(1)} ms (cards=${projection.cards.size}, known=${projection.knownCount}, reviews=${projection.totalReviews})`

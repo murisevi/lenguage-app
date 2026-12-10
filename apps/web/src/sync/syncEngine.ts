@@ -102,11 +102,31 @@ export class ApiClientError extends Error {
 const API_BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '') ?? '';
 const DEFAULT_CLIENT_TIMEOUT_MS = 30_000;
 const DEFAULT_SLOW_NOTICE_MS = 8_000;
+const DEVICE_TOKEN_KEY = 'klang.deviceAuthToken.v1';
+
+export function getDeviceAuthToken(): string | null {
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+  try {
+    return window.localStorage.getItem(DEVICE_TOKEN_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+export function setDeviceAuthToken(token: string | null): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    if (token) window.localStorage.setItem(DEVICE_TOKEN_KEY, token);
+    else window.localStorage.removeItem(DEVICE_TOKEN_KEY);
+  } catch {
+    // ignore
+  }
+}
 
 function getHeaders(contentType: string | null = 'application/json'): Record<string, string> {
   const headers: Record<string, string> = { 'X-User-Id': 'personal-default' };
   if (contentType) headers['Content-Type'] = contentType;
-  const token = import.meta.env.VITE_API_AUTH_TOKEN as string | undefined;
+  const token = getDeviceAuthToken() || (import.meta.env.VITE_API_AUTH_TOKEN as string | undefined);
   if (token) headers.Authorization = `Bearer ${token}`;
   return headers;
 }
@@ -677,5 +697,69 @@ export async function downloadMedia(id: string): Promise<Blob | null> {
     return blob;
   } catch {
     return null;
+  }
+}
+
+export interface PairedDeviceSummary {
+  id: string;
+  name: string;
+  createdAt: string;
+  revokedAt?: string;
+}
+
+export async function createPairingCode(): Promise<{ code: string; expiresAt: string } | { error: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/devices/pair-code`, { method: 'POST', headers: getHeaders() });
+    const body = (await res.json().catch(() => ({}))) as { code?: string; expiresAt?: string; error?: string };
+    if (!res.ok || !body.code || !body.expiresAt) {
+      return { error: body.error || 'No se pudo generar el código de emparejamiento.' };
+    }
+    return { code: body.code, expiresAt: body.expiresAt };
+  } catch {
+    return { error: 'Sin conexión con el servidor de Klang.' };
+  }
+}
+
+export async function pairDeviceWithCode(
+  code: string,
+  name: string
+): Promise<{ id: string; name: string; token: string } | { error: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/devices/pair`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, name }),
+    });
+    const body = (await res.json().catch(() => ({}))) as { id?: string; name?: string; token?: string; error?: string };
+    if (!res.ok || !body.id || !body.token) {
+      return { error: body.error || 'No se pudo vincular el dispositivo.' };
+    }
+    setDeviceAuthToken(body.token);
+    return { id: body.id, name: body.name ?? name, token: body.token };
+  } catch {
+    return { error: 'Sin conexión con el servidor de Klang.' };
+  }
+}
+
+export async function listPairedDevices(): Promise<PairedDeviceSummary[]> {
+  try {
+    const res = await fetch(`${API_BASE}/api/devices`, { headers: getHeaders(null) });
+    if (!res.ok) return [];
+    const body = (await res.json().catch(() => ({}))) as { devices?: PairedDeviceSummary[] };
+    return Array.isArray(body.devices) ? body.devices : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function revokePairedDevice(id: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${API_BASE}/api/devices/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: getHeaders(null),
+    });
+    return res.ok;
+  } catch {
+    return false;
   }
 }

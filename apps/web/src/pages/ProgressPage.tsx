@@ -35,7 +35,14 @@ import {
   type TextSpacing,
 } from '../state/displayPrefs.ts';
 import { readStorageDiagnostics, type StorageDiagnostics } from '../state/offline.ts';
-import type { SyncState } from '../sync/syncEngine.ts';
+import {
+  createPairingCode,
+  listPairedDevices,
+  pairDeviceWithCode,
+  revokePairedDevice,
+  type PairedDeviceSummary,
+  type SyncState,
+} from '../sync/syncEngine.ts';
 
 const HOURS_FORMATTER = new Intl.NumberFormat('es-ES', {
   minimumFractionDigits: 1,
@@ -139,6 +146,16 @@ export function ProgressPage() {
   const [storageDiag, setStorageDiag] = useState<StorageDiagnostics | null>(null);
   const [persistingStorage, setPersistingStorage] = useState(false);
   const [displayPrefs, setDisplayPrefs] = useState<DisplayPreferences>(() => readDisplayPrefs());
+  const [pairedDevices, setPairedDevices] = useState<PairedDeviceSummary[]>([]);
+  const [pairCodeInfo, setPairCodeInfo] = useState<{ code: string; expiresAt: string } | null>(null);
+  const [pairCodeInput, setPairCodeInput] = useState('');
+  const [pairNameInput, setPairNameInput] = useState('');
+  const [pairMsg, setPairMsg] = useState<string | null>(null);
+  const [pairBusy, setPairBusy] = useState(false);
+
+  const refreshDevices = async () => {
+    setPairedDevices(await listPairedDevices());
+  };
 
   const updateDisplay = (patch: Partial<DisplayPreferences>) => {
     const next = { ...displayPrefs, ...patch };
@@ -1053,6 +1070,128 @@ export function ProgressPage() {
               </div>
             </dl>
           </div>
+
+          {/* Revocable device pairing (16.3) */}
+          <details
+            className="mt-4 rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-3.5 text-xs"
+            onToggle={(e) => {
+              if ((e.currentTarget as HTMLDetailsElement).open) void refreshDevices();
+            }}
+          >
+            <summary className="cursor-pointer font-bold text-[var(--ink)]">
+              Emparejar otro dispositivo (token revocable)
+            </summary>
+            <div className="mt-3 flex flex-col gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={pairBusy}
+                  onClick={async () => {
+                    setPairBusy(true);
+                    setPairMsg(null);
+                    try {
+                      const res = await createPairingCode();
+                      if ('error' in res) setPairMsg(res.error);
+                      else setPairCodeInfo(res);
+                    } finally {
+                      setPairBusy(false);
+                    }
+                  }}
+                  className="inline-flex min-h-11 items-center rounded-full bg-[var(--ink)] px-4 font-bold text-white disabled:opacity-50"
+                >
+                  Generar código (10 min)
+                </button>
+                {pairCodeInfo && (
+                  <span className="rounded-xl bg-[var(--warm)] px-3 py-2 font-mono text-sm font-extrabold tracking-widest text-[var(--ink)]">
+                    {pairCodeInfo.code}
+                  </span>
+                )}
+              </div>
+
+              <form
+                className="flex flex-wrap items-end gap-2"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!pairCodeInput.trim() || !pairNameInput.trim() || pairBusy) return;
+                  setPairBusy(true);
+                  setPairMsg(null);
+                  try {
+                    const res = await pairDeviceWithCode(pairCodeInput.trim(), pairNameInput.trim());
+                    if ('error' in res) {
+                      setPairMsg(res.error);
+                    } else {
+                      setPairCodeInput('');
+                      setPairNameInput('');
+                      setPairMsg(`Dispositivo «${res.name}» vinculado. Sincronizando…`);
+                      void triggerSync();
+                      void refreshDevices();
+                    }
+                  } finally {
+                    setPairBusy(false);
+                  }
+                }}
+              >
+                <label className="flex flex-col gap-1 font-semibold">
+                  Código de 8 caracteres
+                  <input
+                    type="text"
+                    maxLength={12}
+                    value={pairCodeInput}
+                    onChange={(e) => setPairCodeInput(e.target.value)}
+                    placeholder="ABCD2345"
+                    className="h-11 w-32 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 font-mono uppercase"
+                  />
+                </label>
+                <label className="flex min-w-0 flex-1 flex-col gap-1 font-semibold">
+                  Nombre de este dispositivo
+                  <input
+                    type="text"
+                    maxLength={80}
+                    value={pairNameInput}
+                    onChange={(e) => setPairNameInput(e.target.value)}
+                    placeholder="Ej. iPhone de casa"
+                    className="h-11 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5"
+                  />
+                </label>
+                <button
+                  type="submit"
+                  disabled={pairBusy || !pairCodeInput.trim() || !pairNameInput.trim()}
+                  className="inline-flex min-h-11 items-center rounded-full border border-[var(--ink)] bg-[var(--surface)] px-4 font-bold disabled:opacity-40"
+                >
+                  Vincular
+                </button>
+              </form>
+
+              {pairMsg && <p role="status" className="font-semibold text-[var(--ink)]">{pairMsg}</p>}
+
+              {pairedDevices.length > 0 && (
+                <ul className="divide-y divide-[var(--border)]">
+                  {pairedDevices.map((dev) => (
+                    <li key={dev.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                      <div>
+                        <span className="font-bold">{dev.name}</span>
+                        <span className="ml-2 text-[var(--muted)]">
+                          {dev.revokedAt ? 'Revocado' : 'Activo'} ·{' '}
+                          {new Date(dev.createdAt).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })}
+                        </span>
+                      </div>
+                      {!dev.revokedAt && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (await revokePairedDevice(dev.id)) void refreshDevices();
+                          }}
+                          className="inline-flex min-h-11 items-center rounded-full border border-[var(--strand-output)] px-3 text-[11px] font-bold text-[var(--strand-output)]"
+                        >
+                          Revocar
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </details>
 
           {backupNotice && (
             <div role="status" className="mt-3 rounded-2xl bg-[var(--warm)] p-3 text-xs">

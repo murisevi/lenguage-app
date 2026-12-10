@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   computeContentCoverage,
+  DEFAULT_LEARNER_PREFERENCES,
   getCourseProgress,
   getMissionState,
   planDailySession,
@@ -66,7 +67,7 @@ describe('language-agnostic core contract with a second fictional language (16.2
       },
     ];
 
-    const projection = projectLearnerState(events, { now, timeZoneOffsetMinutes: 0 });
+    const projection = projectLearnerState(events, DEFAULT_LEARNER_PREFERENCES, now, { timeZoneOffsetMinutes: 0 });
     const cov = computeContentCoverage(imported, projection, solariTestPack.edges);
     expect(cov.totalLexicalTokens).toBe(7);
     expect(cov.knownTokens).toBe(5);

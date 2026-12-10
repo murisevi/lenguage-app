@@ -10,9 +10,12 @@ import {
   eq,
   gt,
   importedContents,
+  isNull,
   learningEvents,
   max,
   mediaFiles,
+  pairedDevices,
+  pairingCodes,
   sql,
   type PostgresDb,
 } from '@lenguage/db';
@@ -27,6 +30,13 @@ export interface PullResult {
 export interface StoredMedia {
   mimeType: string;
   bytes: Uint8Array;
+}
+
+export interface PairedDeviceInfo {
+  id: string;
+  name: string;
+  createdAt: string;
+  revokedAt?: string;
 }
 
 export interface SyncStore {
@@ -44,6 +54,18 @@ export interface SyncStore {
   getMedia(userId: string, id: string): Promise<StoredMedia | undefined>;
   /** Deletes a stored media file for `userId` only if no remaining imported content of that user references it. */
   deleteMediaIfUnreferenced(userId: string, id: string): Promise<boolean>;
+  createPairingCode(userId: string, codeHash: string, expiresAt: string, createdAt: string): Promise<void>;
+  consumePairingCode(codeHash: string, nowIso: string): Promise<{ userId: string } | null>;
+  createPairedDevice(
+    userId: string,
+    id: string,
+    name: string,
+    tokenHash: string,
+    createdAt: string
+  ): Promise<PairedDeviceInfo>;
+  findActiveDeviceByTokenHash(tokenHash: string): Promise<{ id: string; userId: string } | null>;
+  listPairedDevices(userId: string): Promise<PairedDeviceInfo[]>;
+  revokePairedDevice(userId: string, id: string, revokedAt: string): Promise<boolean>;
 }
 
 function pageResult(events: LearningEvent[], limit: number, afterSeq: number, newestInScope: number): PullResult {
@@ -101,6 +123,24 @@ export class SqliteSyncStore implements SyncStore {
         created_at TEXT NOT NULL,
         PRIMARY KEY (user_id, id)
       );
+
+      CREATE TABLE IF NOT EXISTS pairing_codes (
+        code_hash TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        consumed_at TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS paired_devices (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL,
+        revoked_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_paired_devices_user ON paired_devices (user_id);
     `);
   }
 
@@ -267,6 +307,73 @@ export class SqliteSyncStore implements SyncStore {
     });
     return tx();
   }
+
+  async createPairingCode(userId: string, codeHash: string, expiresAt: string, createdAt: string): Promise<void> {
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO pairing_codes (code_hash, user_id, expires_at, consumed_at, created_at)
+         VALUES (?, ?, ?, NULL, ?)`
+      )
+      .run(codeHash, userId, expiresAt, createdAt);
+  }
+
+  async consumePairingCode(codeHash: string, nowIso: string): Promise<{ userId: string } | null> {
+    const tx = this.db.transaction(() => {
+      const row = this.db
+        .prepare(
+          `SELECT user_id, expires_at, consumed_at FROM pairing_codes WHERE code_hash = ?`
+        )
+        .get(codeHash) as { user_id: string; expires_at: string; consumed_at: string | null } | null;
+      if (!row || row.consumed_at !== null || row.expires_at <= nowIso) return null;
+      const res = this.db
+        .prepare(`UPDATE pairing_codes SET consumed_at = ? WHERE code_hash = ? AND consumed_at IS NULL`)
+        .run(nowIso, codeHash);
+      return res.changes > 0 ? { userId: row.user_id } : null;
+    });
+    return tx();
+  }
+
+  async createPairedDevice(
+    userId: string,
+    id: string,
+    name: string,
+    tokenHash: string,
+    createdAt: string
+  ): Promise<PairedDeviceInfo> {
+    this.db
+      .prepare(
+        `INSERT INTO paired_devices (id, user_id, name, token_hash, created_at, revoked_at)
+         VALUES (?, ?, ?, ?, ?, NULL)`
+      )
+      .run(id, userId, name, tokenHash, createdAt);
+    return { id, name, createdAt };
+  }
+
+  async findActiveDeviceByTokenHash(tokenHash: string): Promise<{ id: string; userId: string } | null> {
+    const row = this.db
+      .prepare(`SELECT id, user_id FROM paired_devices WHERE token_hash = ? AND revoked_at IS NULL`)
+      .get(tokenHash) as { id: string; user_id: string } | null;
+    return row ? { id: row.id, userId: row.user_id } : null;
+  }
+
+  async listPairedDevices(userId: string): Promise<PairedDeviceInfo[]> {
+    const rows = this.db
+      .prepare(`SELECT id, name, created_at, revoked_at FROM paired_devices WHERE user_id = ? ORDER BY created_at DESC`)
+      .all(userId) as { id: string; name: string; created_at: string; revoked_at: string | null }[];
+    return rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      createdAt: r.created_at,
+      ...(r.revoked_at ? { revokedAt: r.revoked_at } : {}),
+    }));
+  }
+
+  async revokePairedDevice(userId: string, id: string, revokedAt: string): Promise<boolean> {
+    const res = this.db
+      .prepare(`UPDATE paired_devices SET revoked_at = ? WHERE user_id = ? AND id = ? AND revoked_at IS NULL`)
+      .run(revokedAt, userId, id);
+    return res.changes > 0;
+  }
 }
 
 /**
@@ -427,6 +534,87 @@ export class PostgresSyncStore implements SyncStore {
       .where(and(eq(mediaFiles.userId, userId), eq(mediaFiles.id, id)))
       .returning({ id: mediaFiles.id });
     return deleted.length > 0;
+  }
+
+  async createPairingCode(userId: string, codeHash: string, expiresAt: string, createdAt: string): Promise<void> {
+    await this.db
+      .insert(pairingCodes)
+      .values({
+        codeHash,
+        userId,
+        expiresAt: new Date(expiresAt),
+        consumedAt: null,
+        createdAt: new Date(createdAt),
+      })
+      .onConflictDoUpdate({
+        target: pairingCodes.codeHash,
+        set: { userId, expiresAt: new Date(expiresAt), consumedAt: null, createdAt: new Date(createdAt) },
+      });
+  }
+
+  async consumePairingCode(codeHash: string, nowIso: string): Promise<{ userId: string } | null> {
+    const nowDate = new Date(nowIso);
+    const updated = await this.db
+      .update(pairingCodes)
+      .set({ consumedAt: nowDate })
+      .where(and(eq(pairingCodes.codeHash, codeHash), isNull(pairingCodes.consumedAt), gt(pairingCodes.expiresAt, nowDate)))
+      .returning({ userId: pairingCodes.userId });
+    return updated[0] ? { userId: updated[0].userId } : null;
+  }
+
+  async createPairedDevice(
+    userId: string,
+    id: string,
+    name: string,
+    tokenHash: string,
+    createdAt: string
+  ): Promise<PairedDeviceInfo> {
+    await this.db.insert(pairedDevices).values({
+      id,
+      userId,
+      name,
+      tokenHash,
+      createdAt: new Date(createdAt),
+      revokedAt: null,
+    });
+    return { id, name, createdAt };
+  }
+
+  async findActiveDeviceByTokenHash(tokenHash: string): Promise<{ id: string; userId: string } | null> {
+    const [row] = await this.db
+      .select({ id: pairedDevices.id, userId: pairedDevices.userId })
+      .from(pairedDevices)
+      .where(and(eq(pairedDevices.tokenHash, tokenHash), isNull(pairedDevices.revokedAt)))
+      .limit(1);
+    return row ?? null;
+  }
+
+  async listPairedDevices(userId: string): Promise<PairedDeviceInfo[]> {
+    const rows = await this.db
+      .select({
+        id: pairedDevices.id,
+        name: pairedDevices.name,
+        createdAt: pairedDevices.createdAt,
+        revokedAt: pairedDevices.revokedAt,
+      })
+      .from(pairedDevices)
+      .where(eq(pairedDevices.userId, userId))
+      .orderBy(desc(pairedDevices.createdAt));
+    return rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      createdAt: r.createdAt.toISOString(),
+      ...(r.revokedAt ? { revokedAt: r.revokedAt.toISOString() } : {}),
+    }));
+  }
+
+  async revokePairedDevice(userId: string, id: string, revokedAt: string): Promise<boolean> {
+    const updated = await this.db
+      .update(pairedDevices)
+      .set({ revokedAt: new Date(revokedAt) })
+      .where(and(eq(pairedDevices.userId, userId), eq(pairedDevices.id, id), isNull(pairedDevices.revokedAt)))
+      .returning({ id: pairedDevices.id });
+    return updated.length > 0;
   }
 }
 

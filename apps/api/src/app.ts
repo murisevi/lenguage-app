@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
 import { z } from 'zod';
@@ -51,7 +51,29 @@ const RATE_LIMITED_PREFIXES = [
   '/api/tutor',
   '/api/import',
   '/api/translate',
+  '/api/devices/pair',
 ] as const;
+
+const PAIR_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const PAIR_CODE_TTL_MS = 10 * 60_000;
+
+function sha256Hex(value: string): string {
+  return createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
+function generatePairingCode(): string {
+  const bytes = randomBytes(8);
+  let out = '';
+  for (let i = 0; i < 8; i += 1) {
+    out += PAIR_CODE_ALPHABET[bytes[i]! % PAIR_CODE_ALPHABET.length];
+  }
+  return out;
+}
+
+const PairDeviceRequestSchema = z.object({
+  code: z.string().trim().min(6).max(16),
+  name: z.string().trim().min(1).max(80),
+});
 
 const RawSyncPushRequestSchema = z.object({
   events: z.array(z.unknown()).max(MAX_PUSH_EVENTS),
@@ -127,13 +149,26 @@ export function createApp({ store, authToken, packs = DEFAULT_PACKS, ai, importe
     })
   );
 
-  // Optional personal bearer-token protection (disabled when API_AUTH_TOKEN is unset in local dev)
+  // Optional personal bearer-token protection (disabled when API_AUTH_TOKEN is unset in local dev).
+  // Accepts either the master token or any active (non-revoked) paired device token.
   app.use('/api/*', async (c, next) => {
-    if (c.req.path === '/api/health' || c.req.method === 'OPTIONS') return next();
+    if (
+      c.req.path === '/api/health' ||
+      c.req.method === 'OPTIONS' ||
+      (c.req.path === '/api/devices/pair' && c.req.method === 'POST')
+    ) {
+      return next();
+    }
     if (authToken) {
       const header = c.req.header('Authorization') ?? '';
-      if (!timingSafeTokenEqual(header, `Bearer ${authToken}`)) {
-        return c.json({ error: 'Unauthorized' }, 401);
+      const isMaster = timingSafeTokenEqual(header, `Bearer ${authToken}`);
+      if (!isMaster) {
+        const bearerMatch = header.match(/^Bearer\s+(.+)$/i);
+        const rawToken = bearerMatch?.[1]?.trim();
+        const paired = rawToken ? await store.findActiveDeviceByTokenHash(sha256Hex(rawToken)) : null;
+        if (!paired) {
+          return c.json({ error: 'Unauthorized' }, 401);
+        }
       }
     }
     return next();
@@ -321,6 +356,52 @@ export function createApp({ store, authToken, packs = DEFAULT_PACKS, ai, importe
       return c.json({ error: 'No hay un proveedor de IA configurado para traducir.' }, 503);
     }
     return c.json(translated);
+  });
+
+  // Revocable device pairing (16.3)
+  app.post('/api/devices/pair-code', async (c) => {
+    // Only the master token may mint new pairing codes when auth is enabled.
+    if (authToken) {
+      const header = c.req.header('Authorization') ?? '';
+      if (!timingSafeTokenEqual(header, `Bearer ${authToken}`)) {
+        return c.json({ error: 'Solo el token maestro puede generar códigos de emparejamiento.' }, 403);
+      }
+    }
+    const nowMs = clock();
+    const code = generatePairingCode();
+    const createdAt = new Date(nowMs).toISOString();
+    const expiresAt = new Date(nowMs + PAIR_CODE_TTL_MS).toISOString();
+    await store.createPairingCode(resolveUserId(c), sha256Hex(code), expiresAt, createdAt);
+    return c.json({ code, expiresAt }, 201);
+  });
+
+  app.post('/api/devices/pair', async (c) => {
+    const parsed = PairDeviceRequestSchema.safeParse(await readJson(c));
+    if (!parsed.success) {
+      return c.json({ error: 'Código o nombre de dispositivo no válido.' }, 400);
+    }
+    const normalizedCode = parsed.data.code.replace(/[\s-]+/g, '').toUpperCase();
+    const nowIso = new Date(clock()).toISOString();
+    const claimed = await store.consumePairingCode(sha256Hex(normalizedCode), nowIso);
+    if (!claimed) {
+      return c.json({ error: 'El código no existe, ya se usó o ha caducado.' }, 401);
+    }
+    const id = `dev_${randomBytes(8).toString('hex')}`;
+    const token = `klg_${randomBytes(24).toString('hex')}`;
+    const device = await store.createPairedDevice(claimed.userId, id, parsed.data.name, sha256Hex(token), nowIso);
+    return c.json({ ...device, token }, 201);
+  });
+
+  app.get('/api/devices', async (c) => {
+    const devices = await store.listPairedDevices(resolveUserId(c));
+    return c.json({ devices });
+  });
+
+  app.delete('/api/devices/:id', async (c) => {
+    const id = c.req.param('id');
+    const revoked = await store.revokePairedDevice(resolveUserId(c), id, new Date(clock()).toISOString());
+    if (!revoked) return c.json({ error: 'Dispositivo no encontrado o ya revocado.' }, 404);
+    return c.json({ ok: true, id });
   });
 
   return app;

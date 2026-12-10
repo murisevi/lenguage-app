@@ -8,5 +8,5 @@ export function createPostgresDb(databaseUrl: string) {
 }
 
 export type PostgresDb = ReturnType<typeof createPostgresDb>;
-export { and, asc, desc, eq, gt, max, sql } from 'drizzle-orm';
+export { and, asc, desc, eq, gt, isNull, max, sql } from 'drizzle-orm';
 export * from './schema.ts';
