@@ -14,8 +14,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { toLocalDayKey } from '@lenguage/core';
 import { FeedbackCard } from '../components/WritingPractice.tsx';
 import {
+  describeBackup,
   exportFullBackup,
-  importBackupJson,
+  exportPortableBackup,
+  getLastBackupAt,
+  getMediaInventory,
+  importPortableBackup,
+  markBackupExported,
   type ImportBackupReport,
 } from '../db/localDb.ts';
 import { useLearner } from '../state/LearnerProvider.tsx';
@@ -83,6 +88,11 @@ function buildRecentDays(now: Date, count: number): { dayKey: string; date: Date
   return days;
 }
 
+function formatBytes(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(0, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toLocaleString('es-ES', { maximumFractionDigits: 1 })} MB`;
+}
+
 export function ProgressPage() {
   const {
     pack,
@@ -109,6 +119,12 @@ export function ProgressPage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
   const [importReport, setImportReport] = useState<ImportBackupReport | null>(null);
+  const [mediaInventory, setMediaInventory] = useState<{ count: number; bytes: number } | null>(null);
+  const [lastBackupAt, setLastBackupAt] = useState<string | null>(null);
+  useEffect(() => {
+    void getMediaInventory().then(setMediaInventory).catch(() => setMediaInventory(null));
+    void getLastBackupAt().then(setLastBackupAt).catch(() => setLastBackupAt(null));
+  }, []);
   const [retryingUploadKey, setRetryingUploadKey] = useState<string | null>(null);
   const [dismissingEventId, setDismissingEventId] = useState<string | null>(null);
 
@@ -219,11 +235,20 @@ export function ProgressPage() {
     pack.milestones[pack.milestones.length - 1];
 
   // QA-34: Use Web Share API with files on iOS PWA when supported, falling back to anchor download.
-  const handleExport = async () => {
+  const handleExport = async (kind: 'light' | 'full') => {
     setImportReport(null);
     try {
-      const json = await exportFullBackup();
-      const filename = `klang-copia-${pack.id}-${projection.todayKey}.json`;
+      const json = kind === 'full' ? await exportPortableBackup() : await exportFullBackup();
+      const summary = describeBackup(json);
+      const filename = `klang-copia${kind === 'full' ? '-completa' : ''}-${pack.id}-${projection.todayKey}.json`;
+      const inventory = `${INTEGER_FORMATTER.format(summary.events)} registros, ${summary.contents} textos${
+        kind === 'full' ? ` y ${summary.media} audios (${formatBytes(summary.mediaBytes)})` : ', sin audio'
+      }`;
+      const markDone = async () => {
+        const at = new Date();
+        await markBackupExported(at);
+        setLastBackupAt(at.toISOString());
+      };
       const blob = new Blob([json], { type: 'application/json' });
 
       if (
@@ -239,7 +264,8 @@ export function ProgressPage() {
               files: [file],
               title: 'Copia de Klang',
             });
-            setBackupNotice('Copia de seguridad compartida.');
+            await markDone();
+            setBackupNotice(`Copia compartida: ${inventory}.`);
             return;
           } catch (err) {
             if (err instanceof DOMException && err.name === 'AbortError') {
@@ -256,7 +282,8 @@ export function ProgressPage() {
       a.download = filename;
       a.click();
       URL.revokeObjectURL(url);
-      setBackupNotice('Copia de seguridad descargada.');
+      await markDone();
+      setBackupNotice(`Copia descargada: ${inventory}.`);
     } catch {
       setBackupNotice('No se pudo generar la copia de seguridad.');
     }
@@ -270,11 +297,12 @@ export function ProgressPage() {
     setBackupNotice(null);
     try {
       const text = await file.text();
-      const report = await importBackupJson(text);
+      const report = await importPortableBackup(text);
       setImportReport(report);
       const parts = [
         `${report.importedEvents} registro${report.importedEvents === 1 ? '' : 's'} nuevo${report.importedEvents === 1 ? '' : 's'}`,
         `${report.importedContents} texto${report.importedContents === 1 ? '' : 's'}`,
+        `${report.importedMedia} audio${report.importedMedia === 1 ? '' : 's'}`,
       ];
       if (report.preferencesApplied) {
         parts.push('ajustes aplicados');
@@ -286,6 +314,7 @@ export function ProgressPage() {
           : '';
       setBackupNotice(`Copia importada: ${parts.join(', ')}${skippedSuffix}.`);
       void triggerSync();
+      void getMediaInventory().then(setMediaInventory);
     } catch (error) {
       setBackupNotice(
         error instanceof Error && error.message
@@ -771,11 +800,19 @@ export function ProgressPage() {
 
             <button
               type="button"
-              onClick={() => void handleExport()}
+              onClick={() => void handleExport('full')}
               className="inline-flex h-10 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--bg)] px-4 text-xs font-bold"
             >
               <Download className="h-3.5 w-3.5" />
-              Exportar copia
+              Copia completa (con audio)
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleExport('light')}
+              className="inline-flex h-10 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--bg)] px-4 text-xs font-bold"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Copia ligera (sin audio)
             </button>
 
             <button
@@ -794,6 +831,15 @@ export function ProgressPage() {
               className="hidden"
             />
           </div>
+
+          <p className="mt-2 text-xs text-[var(--muted)]">
+            {mediaInventory
+              ? `Audios importados en este dispositivo: ${mediaInventory.count} (${formatBytes(mediaInventory.bytes)}). La copia completa los incluye con su suma de comprobación y se restaura sin servidor.`
+              : 'La copia completa incluye los audios importados y se restaura sin servidor.'}{' '}
+            {lastBackupAt
+              ? `Última copia: ${new Date(lastBackupAt).toLocaleString('es-ES', { dateStyle: 'medium', timeStyle: 'short' })}.`
+              : 'Aún no has descargado ninguna copia en este dispositivo.'}
+          </p>
 
           {backupNotice && (
             <div role="status" className="mt-3 rounded-2xl bg-[var(--warm)] p-3 text-xs">

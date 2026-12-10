@@ -4,6 +4,7 @@ import {
   DEFAULT_LEARNER_PREFERENCES,
   LearnerPreferencesSchema,
   LearningEventSchema,
+  MediaIdSchema,
   type ContentItem,
   type LearnerPreferences,
   type LearningEvent,
@@ -585,3 +586,164 @@ export async function importBackupJson(
 
 /** Backward-compatible alias for `importBackupJson`. */
 export const importFullBackup = importBackupJson;
+
+// ============================================================================
+// Portable backup: progress, imported texts and their audio in one file
+// ============================================================================
+
+export const PORTABLE_BACKUP_FORMAT = 'klang-backup-v2';
+
+export interface PortableMediaEntry {
+  mediaId: string;
+  mimeType: string;
+  bytes: number;
+  sha256: string;
+  base64: string;
+}
+
+export interface BackupSummary {
+  format: string;
+  events: number;
+  contents: number;
+  media: number;
+  /** Size of the audio files in bytes. */
+  mediaBytes: number;
+  /** Imported contents whose audio is not in the file. */
+  contentsWithoutAudio: number;
+}
+
+export interface PortableImportReport extends ImportBackupReport {
+  importedMedia: number;
+}
+
+async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+/**
+ * Everything needed to restore the learner on an empty device without the server: events,
+ * preferences, imported texts with their timings and annotations, and the audio of imported content
+ * with its size and SHA-256 checksum.
+ */
+export async function exportPortableBackup(db: LocalDbLike = localDb): Promise<string> {
+  const base = JSON.parse(await exportFullBackup(db)) as Record<string, unknown>;
+  const media: PortableMediaEntry[] = [];
+  for (const row of await db.media.toArray()) {
+    const bytes = new Uint8Array(await row.blob.arrayBuffer());
+    media.push({
+      mediaId: row.id,
+      mimeType: row.mimeType,
+      bytes: bytes.length,
+      sha256: await sha256Hex(bytes),
+      base64: bytesToBase64(bytes),
+    });
+  }
+  return JSON.stringify({ ...base, format: PORTABLE_BACKUP_FORMAT, media });
+}
+
+/** What a backup file contains, shown before restoring it. */
+export function describeBackup(jsonText: string): BackupSummary {
+  const parsed = JSON.parse(jsonText) as Record<string, unknown>;
+  const events = Array.isArray(parsed.events) ? parsed.events.length : 0;
+  const contents = Array.isArray(parsed.importedContents) ? (parsed.importedContents as ContentItem[]) : [];
+  const media = Array.isArray(parsed.media) ? (parsed.media as PortableMediaEntry[]) : [];
+  const mediaIds = new Set(media.map((entry) => entry.mediaId));
+  return {
+    format: typeof parsed.format === 'string' ? parsed.format : 'desconocido',
+    events,
+    contents: contents.length,
+    media: media.length,
+    mediaBytes: media.reduce((sum, entry) => sum + (Number(entry.bytes) || 0), 0),
+    contentsWithoutAudio: contents.filter((item) => item?.audioMediaId && !mediaIds.has(item.audioMediaId)).length,
+  };
+}
+
+/**
+ * Restores a v1 or v2 backup. In v2, every audio file is checked (size and SHA-256) before anything
+ * is written: a damaged file is rejected as a whole so the device never keeps half a restore.
+ */
+export async function importPortableBackup(
+  jsonText: string,
+  db: LocalDbLike = localDb
+): Promise<PortableImportReport> {
+  const raw: unknown = JSON.parse(jsonText);
+  const media = raw && typeof raw === 'object' && Array.isArray((raw as Record<string, unknown>).media)
+    ? ((raw as Record<string, unknown>).media as unknown[])
+    : [];
+
+  const verified: { entry: PortableMediaEntry; bytes: Uint8Array<ArrayBuffer> }[] = [];
+  for (let i = 0; i < media.length; i++) {
+    const entry = media[i] as Partial<PortableMediaEntry> | null;
+    const label = `Audio #${i + 1}`;
+    if (
+      !entry ||
+      typeof entry.mediaId !== 'string' ||
+      !MediaIdSchema.safeParse(entry.mediaId).success ||
+      typeof entry.base64 !== 'string' ||
+      typeof entry.sha256 !== 'string' ||
+      typeof entry.mimeType !== 'string'
+    ) {
+      throw new Error(`${label} de la copia está incompleto. No se ha restaurado nada.`);
+    }
+    let bytes: Uint8Array<ArrayBuffer>;
+    try {
+      bytes = base64ToBytes(entry.base64);
+    } catch {
+      throw new Error(`${label} (${entry.mediaId}) está dañado. No se ha restaurado nada.`);
+    }
+    if (bytes.length !== entry.bytes || (await sha256Hex(bytes)) !== entry.sha256) {
+      throw new Error(`${label} (${entry.mediaId}) no coincide con su suma de comprobación. No se ha restaurado nada.`);
+    }
+    verified.push({ entry: entry as PortableMediaEntry, bytes });
+  }
+
+  const report = await importBackupJson(jsonText, db);
+  let importedMedia = 0;
+  for (const { entry, bytes } of verified) {
+    if (await db.media.get(entry.mediaId)) continue;
+    await db.media.put({
+      id: entry.mediaId,
+      mimeType: entry.mimeType,
+      blob: new Blob([bytes], { type: entry.mimeType }),
+      size: bytes.length,
+      synced: 0,
+      syncStatus: 'pending',
+      createdAt: new Date().toISOString(),
+    });
+    importedMedia += 1;
+  }
+  return { ...report, importedMedia };
+}
+
+/** Remembers when the last backup was downloaded, for the device status panel. */
+export async function markBackupExported(at: Date = new Date(), db: LocalDbLike = localDb): Promise<void> {
+  await db.meta.put({ key: 'lastBackupAt', value: at.toISOString() });
+}
+
+export async function getLastBackupAt(db: LocalDbLike = localDb): Promise<string | null> {
+  const row = await db.meta.get('lastBackupAt');
+  return typeof row?.value === 'string' ? row.value : null;
+}
+
+/** Audio of imported content kept on this device. */
+export async function getMediaInventory(db: LocalDbLike = localDb): Promise<{ count: number; bytes: number }> {
+  const rows = await db.media.toArray();
+  return { count: rows.length, bytes: rows.reduce((sum, row) => sum + (row.size || 0), 0) };
+}
