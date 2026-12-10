@@ -10,6 +10,8 @@ import { CoursePage } from './pages/CoursePage.tsx';
 import { EarPage } from './pages/EarPage.tsx';
 import { LibraryPage } from './pages/LibraryPage.tsx';
 import { MissionPage } from './pages/MissionPage.tsx';
+import { PlacementPage } from './pages/PlacementPage.tsx';
+import { WelcomePage } from './pages/WelcomePage.tsx';
 import { ProgressPage } from './pages/ProgressPage.tsx';
 import { ReaderPage } from './pages/ReaderPage.tsx';
 import { PendingReviewPage, SessionPage } from './pages/SessionPage.tsx';
@@ -107,6 +109,18 @@ const missionRoute = createRoute({
   component: MissionPage,
 });
 
+const welcomeRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/welcome',
+  component: WelcomePage,
+});
+
+const placementRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/placement',
+  component: PlacementPage,
+});
+
 const sessionRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/session',
@@ -133,6 +147,8 @@ const routeTree = rootRoute.addChildren([
   readerRoute,
   earRoute,
   missionRoute,
+  welcomeRoute,
+  placementRoute,
   sessionRoute,
   progressRoute,
 ]);

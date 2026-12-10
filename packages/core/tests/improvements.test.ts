@@ -332,3 +332,29 @@ describe('one main action on Hoy (3.2)', () => {
     expect([plan.primary, ...plan.secondary].some((action) => action.kind === 'mission' || action.kind === 'mission_check')).toBe(false);
   });
 });
+
+describe('optional placement check (4.2)', () => {
+  const listen = (id: string) => ({ id, kind: 'listen_choose', promptEs: '', audioText: '', options: [{ label: 'a' }], correctIndex: 0, explanationEs: '' });
+  const fill = (id: string) => ({ id, kind: 'fill_choice', promptEs: '', before: '', after: '', translationEs: '', options: ['a'], correctIndex: 0, audioText: '', explanationEs: '' });
+  const mod = (id: string, order: number) => ({
+    id, order, code: id, titleEs: id, subtitleEs: '', cefrBand: 'A0',
+    units: [{ id: `${id}-u`, moduleId: id, order: 1, code: '1', titleEs: '', subtitleEs: '', objectiveEs: '', cefrBand: 'A0', kind: 'lesson', estimatedMinutes: 5, keyNodeIds: [], theoryCards: [], practiceItems: [listen(`${id}-l`), fill(`${id}-f`)] }],
+  });
+  const pack = { course: [mod('m1', 1), mod('m2', 2), mod('m3', 3)] } as unknown as LanguagePack;
+
+  test('one listening and one reading item per module', async () => {
+    const { buildPlacementCheck } = await import('../src/index.ts');
+    const items = buildPlacementCheck(pack);
+    expect(items.map((entry) => [entry.moduleId, entry.skill])).toEqual([
+      ['m1', 'listening'], ['m1', 'reading'], ['m2', 'listening'], ['m2', 'reading'], ['m3', 'listening'], ['m3', 'reading'],
+    ]);
+  });
+
+  test('only a run of passed modules from the start is offered to skip', async () => {
+    const { buildPlacementCheck, placementResult } = await import('../src/index.ts');
+    const items = buildPlacementCheck(pack);
+    const results = placementResult(pack, items, { 'm1-l': true, 'm1-f': true, 'm2-l': true, 'm2-f': false, 'm3-l': true, 'm3-f': true });
+    expect(results.map((r) => r.suggest)).toEqual(['test_out', 'start_here', 'later']);
+    expect(placementResult(pack, items, {}).map((r) => r.suggest)).toEqual(['start_here', 'later', 'later']);
+  });
+});

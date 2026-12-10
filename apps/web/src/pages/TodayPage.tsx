@@ -113,6 +113,7 @@ export function TodayPage() {
     appendEvent,
     events,
     rescuePlan,
+    historyLoaded,
   } = useLearner();
 
   const [studyContext, setStudyContext] = useState<StudyContext>(() => readStudyContext());
@@ -280,6 +281,16 @@ export function TodayPage() {
       </header>
 
       <WeeklyGoalCard projection={projection} />
+
+      {historyLoaded && events.length === 0 && (
+        <section className="flex flex-col gap-3 rounded-[28px] border-2 border-[var(--ink)] bg-[var(--strand-fluency)] p-5">
+          <h2 className="font-display text-2xl font-extrabold">Primera vez en Klang</h2>
+          <p className="text-sm">Dos preguntas y tu primera frase en danés: unos 90 segundos.</p>
+          <Link to="/welcome" className="inline-flex min-h-12 w-fit items-center rounded-full bg-[var(--ink)] px-6 text-sm font-bold text-white">
+            Empezar
+          </Link>
+        </section>
+      )}
 
       <TodayActionCard
         plan={todayPlan}

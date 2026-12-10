@@ -134,6 +134,15 @@ export interface LanguagePack {
   /** Short notes for proper names used in the course content (e.g. «København» → «Copenhague»). */
   readonly properNames?: Readonly<Record<string, string>>;
   readonly milestones: ProficiencyMilestone[];
+  /** First 90-second task of a new learner: understand one useful sentence. */
+  readonly firstTask?: {
+    promptEs: string;
+    text: string;
+    translationEs: string;
+    audioUrl: string;
+    options: string[];
+    correctIndex: number;
+  };
   /** Real-life situations practised over a week and checked with unseen variants and voices. */
   readonly missions?: Mission[];
   readonly listeningLab?: {

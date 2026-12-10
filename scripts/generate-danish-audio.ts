@@ -1,4 +1,4 @@
-import { collectDanishCourseAudioClips, collectDanishMissionAudioClips, danishPack, toDanishNumber } from '../packages/lang-da/src/index.ts';
+import { collectDanishCourseAudioClips, collectDanishMissionAudioClips, danishPack, danishSpokenText, toDanishNumber } from '../packages/lang-da/src/index.ts';
 import { danishA0AudioUrl, danishNodeAudio } from '../packages/lang-da/src/seed/audio.ts';
 import { DANISH_NUMBER_DRILL_WORDS } from '../packages/lang-da/src/numbers/listening.ts';
 
@@ -12,6 +12,7 @@ const clips = [
   ...danishPack.nodes.map(danishNodeAudio),
   ...collectDanishCourseAudioClips(),
   ...collectDanishMissionAudioClips(),
+  { url: danishPack.firstTask!.audioUrl, text: danishSpokenText(danishPack.firstTask!.text) },
   ...Array.from({ length: 100 }, (_, value) => {
     const number = toDanishNumber(value);
     return { url: number.audioUrl, text: value === 1 ? 'én' : number.word };

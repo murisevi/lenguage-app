@@ -117,6 +117,12 @@ export function CoursePage() {
         </section>
       )}
 
+      {courseProgress.completed === 0 && (
+        <Link to="/placement" className="w-fit text-xs font-bold underline">
+          ¿Ya sabes algo de {pack.name.toLowerCase()}? Haz la prueba de nivel opcional
+        </Link>
+      )}
+
       {(pack.missions ?? []).map((mission) => (
         <Link
           key={mission.id}
