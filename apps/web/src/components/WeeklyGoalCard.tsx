@@ -56,7 +56,7 @@ export function WeeklyGoalCard({ projection }: { projection: LearnerProjection }
         })}
       </ol>
       <p className="text-xs text-[var(--muted)]">
-        {parts.length > 0 ? parts.join(' · ') : 'Cualquier estudio cuenta: curso, repaso, sesión, oído o lo que hagas fuera de la app.'}
+        {parts.length > 0 ? parts.join(' · ') : 'Cualquier estudio cuenta: curso, repaso, sesión, oído o lo que hagas fuera de la app'}
         {sessions.length > 0 ? ` · ${sessions.join(' · ')}` : ''}
         {goal.unit === 'days' ? '. Un día cuenta con 5 minutos o una sesión.' : ''}
       </p>
