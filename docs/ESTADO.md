@@ -1,6 +1,6 @@
 # Estado de Klang
 
-Actualizado el 8 de diciembre de 2026.
+Actualizado el 10 de diciembre de 2026.
 
 ## Objetivo y punto de partida
 
@@ -97,7 +97,46 @@ La API también importó `https://example.com/` y rechazó una dirección local.
 3. **PostgreSQL.** El audio importado usa la tabla nueva `media_files`. Con `DATABASE_URL`, ejecutar `bun run --cwd packages/db db:push` antes de arrancar la API.
 4. **iPhone.** Igual que en las fases anteriores, falta probar en el iPhone instalado la importación de audio desde Archivos, el ajuste de tiempos al tacto y la cola de escritura en modo avión.
 
-Límites conocidos: la API comprueba la dirección de una URL al resolverla, pero la descarga la resuelve otra vez, así que no detecta un cambio de DNS entre los dos pasos. Para un servidor personal es suficiente. La copia JSON de Progreso no incluye el audio importado, que sigue en la API y en cada dispositivo.
+Límites conocidos: la API comprueba la dirección de una URL al resolverla, pero la descarga la resuelve otra vez, así que no detecta un cambio de DNS entre los dos pasos. Para un servidor personal es suficiente. La copia portátil (`klang-backup-v2`) incluye el audio importado con verificación SHA-256 antes de escribir nada.
+
+## Mejoras de la investigación del 10 de diciembre de 2026
+
+En la rama `mejoras-investigacion` se han implementado los 16 bloques del [plan de mejoras](superpowers/plans/2026-12-10-mejoras-de-la-investigacion.md) derivados de [docs/03-investigacion-de-mejoras.md](03-investigacion-de-mejoras.md):
+
+1. **Bloque 1 (cinco correcciones base).** Minutos activos por unidad sin doble conteo en eventos nuevos y legados; estados de unidad (`omitida`, `practicada`, `demostrada`) con comprobación de 3 ítems en «Ya lo sé» y meta semanal compartida; banda `unassessable` para textos sin palabras evaluables; hitos oficiales corregidos (PD1: A1 escrito / A2+ oral, con enlace a `danskogproever.dk`); y copia portátil `klang-backup-v2` con audio importado verificado por SHA-256.
+2. **Bloque 2 (misión «En la panadería»).** Planificador de misiones con material reservado para los días 7 y 14, 10 conversaciones en 4 voces sintéticas (voces de evaluación aisladas de la práctica) y pantalla dedicada `/mission/$missionId`.
+3. **Bloque 3 (Hoy y reanudación).** Guardado y sincronización del avance exacto de cada unidad (paso, ejercicio, frase y borrador, conservando borradores concurrentes de otros dispositivos en `otherDraft`), más la acción principal de Hoy con chips de contexto (`listen` / `speak` / `text_only`) y presupuesto único de tiempo.
+4. **Bloques 4 y 5 (bienvenida, nivel y hábito flexible).** Bienvenida de 90 segundos (`/welcome`), prueba de nivel opcional (`/placement`), semana ligera automática tras una pausa y exportación de recordatorio diario en `.ics`.
+5. **Bloques 6 y 7 (escritura y repaso transparente).** Reescritura de memoria con 3 niveles de pistas graduadas, seguimiento diferido a los 3 días para `word_order`/`gender`/`inflection`, explicación de «¿Por qué ahora?» en repaso, pistas (`Rating.Hard`), cambio de ejemplo, suspensión/reactivación de tarjetas, previsión de 7 días y simulación de carga por retención objetivo.
+6. **Bloque 8 (ficha conectada y confusiones).** Frase de origen de la palabra, forma vista, palabras relacionadas y mini-práctica en línea para pares `confuses_with`.
+7. **Bloques 9 y 10 (oído, comprensión global y pronunciación local).** Separación entre material practicado e inédito (`reservedForTest`) en Oído y guion `scripts/normalize-recordings.ts` (−16 LUFS); pausa configurable entre frases (0/1/2/4 s), posición guardada, notas de reducción y preguntas de comprensión global en el Lector; modo «Compra» con rectificación de precio; y tabla local `takes` (Dexie v4, nunca sincronizada) para guardar y comparar la primera y última toma por aspecto articulatorio.
+8. **Bloque 11 (biblioteca, subtítulos y disponibilidad sin red).** Colecciones de frases (`sentence_saved`) y filtros de biblioteca; parser SRT/VTT (`parseSubtitles`) y lematizador morfológico danés (`lemmatizeDanish`, `inferredLemma`); descarga de audio sin red por unidad en caché `klang-audio-offline-v1` (service worker `CacheFirst` + rangos) y panel «Estado del dispositivo» con estimación de cuota y almacenamiento persistente.
+9. **Bloques 12 y 13 («Voy a salir», pruebas y tándem/profesor).** Pantalla `/outing` con hojas de frases rápidas y registro de salidas que alimenta Hoy; `/exam` con tres tareas por destreza, autoevaluación por rúbrica y carpeta de evidencias; y exportación Markdown+JSON + importación de observaciones humanas (`tutor_observation`) visibles en Hoy.
+10. **Bloque 14 (contenido A1).** Módulo 4 (`M3`: 6 unidades cotidianas — supermercado, médico, vivienda, estudios, trabajo y citas — con ~55 nodos nuevos y audio generado) y miniserie graduada de 3 episodios («Nøglen i Nørrebro») con palabras esenciales y continuidad.
+11. **Bloque 15 (accesibilidad, privacidad e interrupciones).** Tamaño de texto (100/115/130 %) y espaciado amplio en el dispositivo, prueba estática de nombres accesibles en botones de icono, modo «Solo local» para escritura y tutor, avisos de contenido (`content_issue_reported`), ficha editorial de clips (`DANISH_CLIP_CREDITS`) y pausa automática al ocultarse la pestaña o cambiar la salida de audio con botón «Seguir desde la frase N».
+12. **Bloque 16 (rendimiento, contrato multiidioma y emparejamiento).**
+    - **Benchmark de proyección** (`bun run scripts/bench-projection.ts`, medido el 10/12/2026):
+      - `1 000` eventos: **7,5 ms**
+      - `10 000` eventos: **56,6 ms**
+      - `50 000` eventos: **254,5 ms** (por debajo del umbral de 500 ms; no requiere optimización prematura).
+    - **Contrato multiidioma.** Validado en `packages/core/tests/language-contract.test.ts` con un paquete ficticio («Solari») que recorre importación, cobertura, repaso, curso, Hoy, revisión escrita local y misiones sin tocar `lang-da`.
+    - **Inventario de supuestos daneses fuera de `packages/core`:**
+      - `apps/web/src/state/LearnerProvider.tsx` carga `danishPack` por defecto y el identificador de usuario `personal-default`.
+      - `apps/web/src/components/Layout.tsx` muestra la insignia `DA` en la barra lateral.
+      - `apps/web/src/pages/EarPage.tsx` enlaza `/audio/da/creditos.txt` y textos de pista en español sobre sonidos daneses.
+      - `apps/web/src/components/ImportDialog.tsx` menciona ejemplos daneses (`DR Ligetil`, `Dansk i ørerne`).
+      - `apps/api/src/app.ts` registra `DEFAULT_PACKS = { [danishPack.id]: danishPack }`.
+    - **Emparejamiento revocable.** `POST /api/devices/pair-code` (solo token maestro, 8 caracteres, 10 min), `POST /api/devices/pair`, `GET /api/devices` y `DELETE /api/devices/:id`, con hashes SHA-256 en SQLite y PostgreSQL (`pairing_codes`, `paired_devices`) y controles en **Progreso**.
+
+### Pendiente por depender de personas, grabaciones o dispositivos físicos
+
+Estas medidas tienen ya su estructura de datos o herramienta preparada en el repositorio, pero siguen abiertas hasta realizar trabajo fuera del código:
+
+- Grabación de voces humanas nativas adicionales para los 6 contrastes de Oído y las misiones (listo el campo `reservedForTest` y el guion `scripts/normalize-recordings.ts`).
+- Revisión lingüística por un hablante nativo del nuevo contenido A1, la miniserie y los precios vigesimales de la misión (`reviewed` en `DANISH_CLIP_CREDITS` y `MinimalPairSpeakerClip`).
+- Validación física de una semana en iPhone instalado (PWA, micrófono, modo avión y sincronización real).
+- Piloto longitudinal con personas para medir transferencia real en los días 7 y 14.
+- Evaluación automática de pronunciación (ASR), cuentas multiusuario y modelo de servicio/cobro (fuera de alcance del uso personal actual).
 
 ## Cómo retomar el repositorio
 

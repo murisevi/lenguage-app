@@ -118,3 +118,30 @@ El esfuerzo es relativo a la base actual. **Bajo** implica un cambio acotado en 
 ## Alcance de la comprobación
 
 Pasaron las 122 pruebas de 11 archivos, la comprobación de tipos y la compilación de producción. Se contrastaron el paquete cargado, las proyecciones y las rutas de interfaz con los planes y las referencias públicas enlazadas. Las propuestas de impacto y esfuerzo son hipótesis. La validación en iPhone físico, el aprendizaje longitudinal, la calidad de la voz del alumno y el coste real de proveedores requieren observación con personas y dispositivos.
+
+---
+
+## Anexo · Qué se implementó (10 de diciembre de 2026)
+
+Se completaron en la rama `mejoras-investigacion` los **16 bloques** del [plan de implementación](superpowers/plans/2026-12-10-mejoras-de-la-investigacion.md):
+
+| Bloque | Medidas implementadas |
+| --- | --- |
+| 1 · Cinco correcciones | Minutos activos sin doble conteo; estados de unidad (`omitida`, `practicada`, `demostrada`) con comprobación de 3 ítems y meta semanal; textos sin palabras evaluables (`unassessable`); hitos oficiales corregidos (PD1 A1 escrito / A2+ oral); copia portátil `v2` con audio y verificación SHA-256. |
+| 2 · Misión de panadería | Planificador de misiones con variantes y voces reservadas para días 7 y 14, 10 conversaciones con audio y pantalla `/mission/$missionId`. |
+| 3 · Hoy y reanudación | Evento `unit_progress_saved` con conservación de borradores concurrentes (`otherDraft`), acción principal única en Hoy, chips de contexto (`listen` / `speak` / `text_only`) y presupuesto único de tiempo. |
+| 4 · Primer día y nivel | Bienvenida de 90 segundos (`/welcome`) y prueba de nivel opcional (`/placement`). |
+| 5 · Hábito flexible | Meta semanal configurable (días o minutos), semana ligera automática tras pausas y descarga de recordatorio diario `.ics`. |
+| 6 · Escritura | Reescritura sin modelo (`production_rewrite`), pistas graduadas en 3 niveles y consignas diferidas a los 3 días. |
+| 7 · Repaso que se explica | Explicación «¿Por qué ahora?», pista con degradación a `Hard`, otro ejemplo, suspensión/reactivación, previsión de 7 días y simulación de carga por retención. |
+| 8 · Ficha conectada | Frase de origen, forma vista, palabras relacionadas y mini-práctica en línea de confusiones (`confuses_with`). |
+| 9 · Oído y habla continua | Material practicado frente a inédito (`reservedForTest`) y guion `-16 LUFS`; pausas entre frases (0/1/2/4 s), notas de reducción y preguntas de comprensión global en el Lector; modo «Compra» con rectificación de precio y registro de velocidad. |
+| 10 · Pronunciación | Tomas guardadas solo en el dispositivo (Dexie v4 `takes`, nunca sincronizadas) con foco articulatorio único y comparación primera vs. última toma. |
+| 11 · Biblioteca y sin red | Colecciones de frases y filtros avanzados; importación SRT/VTT y lematización danesa (`inferredLemma`); caché de audio sin red por unidad y diagnóstico de almacenamiento del dispositivo. |
+| 12 · Uso fuera de la app | Pantalla `/outing` («Voy a salir») con frases rápidas y registro de salidas que alimenta Hoy. |
+| 13 · Pruebas y profesor/tándem | Pantalla `/exam` con 3 tareas por destreza, rúbrica y carpeta de evidencias; exportación Markdown+JSON e importación de observaciones visibles en Hoy. |
+| 14 · Contenido A1 | Módulo 4 (`M3`: 6 situaciones cotidianas con audio generado) y miniserie graduada de 3 episodios («Nøglen i Nørrebro») con palabras esenciales y continuidad. |
+| 15 · Accesibilidad, privacidad e interrupciones | Escala de texto (100/115/130 %) y espaciado amplio, prueba de nombres accesibles, modo «Solo local» para escritura/tutor, avisos de contenido, ficha editorial `DANISH_CLIP_CREDITS` y pausa ante interrupciones móviles. |
+| 16 · Rendimiento, multiidioma y emparejamiento | Benchmark de proyección (50 000 eventos en 254,5 ms), contrato validado con un idioma ficticio («Solari») y emparejamiento revocable por códigos de 8 caracteres y tokens por dispositivo. |
+
+Quedan abiertas únicamente las actividades externas al código (grabaciones humanas adicionales, revisión por hablante nativo, validación física en iPhone y piloto longitudinal con usuarios), detalladas en [docs/ESTADO.md](ESTADO.md).

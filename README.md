@@ -6,9 +6,10 @@ Sistema multi-idioma *local-first* (PWA para iPhone y escritorio) basado en evid
 
 ## Documentación
 
-- [docs/ESTADO.md](docs/ESTADO.md) — Estado verificable del proyecto y siguiente hito de trabajo.
+- [docs/ESTADO.md](docs/ESTADO.md) — Estado verificable del proyecto, benchmark y siguientes hitos.
 - [docs/01-arquitectura-y-stack.md](docs/01-arquitectura-y-stack.md) — Stack óptimo, Grafo de Conocimiento, Event Sourcing + FSRS-6/7 y contrato de `LanguagePack`.
 - [docs/02-plan-de-implementacion.md](docs/02-plan-de-implementacion.md) — Currículo A0, pruebas de Fase 0 y hoja de ruta por fases.
+- [docs/03-investigacion-de-mejoras.md](docs/03-investigacion-de-mejoras.md) — Investigación de mejoras y anexo con lo implementado.
 
 ## Arrancar en local
 
@@ -72,7 +73,8 @@ bun run build
 Copia `.env.example` a `.env`:
 - Si defines `DATABASE_URL` (Supabase, Neon o `docker compose up -d`), `apps/api` usa PostgreSQL automáticamente con Drizzle ORM.
 - Si defines `GEMINI_API_KEY`, `ANTHROPIC_API_KEY` u `OPENAI_API_KEY`, la corrección de escritura, el tutor del Lector y la traducción de frases importadas usan IA. `GEMINI_MODEL`, `ANTHROPIC_MODEL` y `OPENAI_MODEL` cambian el modelo de cada proveedor (por defecto `gemini-2.5-flash`, `claude-haiku-5-5` y `gpt-4o-mini`).
-- Con PostgreSQL, crea o actualiza las tablas con `bun run --cwd packages/db db:push` (el audio importado usa la tabla `media_files`).
+- Con PostgreSQL, crea o actualiza las tablas con `bun run --cwd packages/db db:push` (incluye `media_files`, `pairing_codes` y `paired_devices`).
+- Para vincular otro dispositivo sin exponer el token maestro en el cliente, genera un código de 8 caracteres válido 10 minutos desde **Progreso → Emparejar otro dispositivo** (`POST /api/devices/pair-code` → `POST /api/devices/pair`) y revócalo cuando quieras (`DELETE /api/devices/:id`).
 
 ### Seguridad y publicación de la API
 
