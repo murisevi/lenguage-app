@@ -10,7 +10,8 @@ import {
   GraduationCap,
   RefreshCw,
 } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
+import { applyDisplayPrefs, readDisplayPrefs } from '../state/displayPrefs.ts';
 import { useLearner } from '../state/LearnerProvider.tsx';
 import type { SyncState } from '../sync/syncEngine.ts';
 
@@ -34,6 +35,10 @@ const NAV_ITEMS = [
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const { pack, syncStatus, pendingSyncCount, triggerSync, projection } = useLearner();
+
+  useEffect(() => {
+    applyDisplayPrefs(readDisplayPrefs());
+  }, []);
 
   // Hide persistent nav inside distraction-free Session and Unit runners
   const hideChrome = pathname.startsWith('/session') || pathname === '/review/pending' ||

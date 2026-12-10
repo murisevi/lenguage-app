@@ -38,3 +38,18 @@
 .pb-safe {
   padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
 }
+
+/* Device-level accessibility preferences (15.1) */
+html[data-text-scale='115'] {
+  font-size: 115%;
+}
+
+html[data-text-scale='130'] {
+  font-size: 130%;
+}
+
+html[data-spacing='wide'] body {
+  letter-spacing: 0.02em;
+  word-spacing: 0.08em;
+  line-height: 1.75;
+}

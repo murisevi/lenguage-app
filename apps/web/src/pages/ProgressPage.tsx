@@ -26,6 +26,14 @@ import {
   type ImportBackupReport,
 } from '../db/localDb.ts';
 import { useLearner } from '../state/LearnerProvider.tsx';
+import {
+  readDisplayPrefs,
+  saveDisplayPrefs,
+  type CorrectionMode,
+  type DisplayPreferences,
+  type TextScale,
+  type TextSpacing,
+} from '../state/displayPrefs.ts';
 import { readStorageDiagnostics, type StorageDiagnostics } from '../state/offline.ts';
 import type { SyncState } from '../sync/syncEngine.ts';
 
@@ -130,6 +138,13 @@ export function ProgressPage() {
   const [lastBackupAt, setLastBackupAt] = useState<string | null>(null);
   const [storageDiag, setStorageDiag] = useState<StorageDiagnostics | null>(null);
   const [persistingStorage, setPersistingStorage] = useState(false);
+  const [displayPrefs, setDisplayPrefs] = useState<DisplayPreferences>(() => readDisplayPrefs());
+
+  const updateDisplay = (patch: Partial<DisplayPreferences>) => {
+    const next = { ...displayPrefs, ...patch };
+    setDisplayPrefs(next);
+    saveDisplayPrefs(next);
+  };
   useEffect(() => {
     void getMediaInventory().then(setMediaInventory).catch(() => setMediaInventory(null));
     void getLastBackupAt().then(setLastBackupAt).catch(() => setLastBackupAt(null));
@@ -833,6 +848,84 @@ export function ProgressPage() {
               </button>
             </div>
           </form>
+
+          {/* Device-only reading & privacy settings (15.1 & 15.2) */}
+          <div className="mt-5 flex flex-col gap-3 border-t border-[var(--border)] pt-4 text-xs">
+            <h3 className="font-display text-base font-extrabold">Lectura y privacidad (este dispositivo)</h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold">Tamaño de texto</span>
+              <div className="flex gap-1.5" role="group" aria-label="Tamaño de texto">
+                {([100, 115, 130] as TextScale[]).map((scale) => (
+                  <button
+                    key={scale}
+                    type="button"
+                    aria-pressed={displayPrefs.textScale === scale}
+                    onClick={() => updateDisplay({ textScale: scale })}
+                    className={`min-h-11 rounded-full border px-3.5 font-bold ${
+                      displayPrefs.textScale === scale
+                        ? 'border-[var(--ink)] bg-[var(--ink)] text-white'
+                        : 'border-[var(--border)] bg-[var(--bg)]'
+                    }`}
+                  >
+                    {scale} %
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold">Espaciado de lectura</span>
+              <div className="flex gap-1.5" role="group" aria-label="Espaciado de lectura">
+                {([
+                  { id: 'normal', label: 'Normal' },
+                  { id: 'wide', label: 'Amplio' },
+                ] as { id: TextSpacing; label: string }[]).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={displayPrefs.spacing === opt.id}
+                    onClick={() => updateDisplay({ spacing: opt.id })}
+                    className={`min-h-11 rounded-full border px-3.5 font-bold ${
+                      displayPrefs.spacing === opt.id
+                        ? 'border-[var(--ink)] bg-[var(--ink)] text-white'
+                        : 'border-[var(--border)] bg-[var(--bg)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="block font-semibold">Corrección de escritura y tutor</span>
+                <span className="text-[var(--muted)]">
+                  En «Solo local» nunca se envían tus frases al servidor ni a modelos externos.
+                </span>
+              </div>
+              <div className="flex gap-1.5" role="group" aria-label="Modo de corrección">
+                {([
+                  { id: 'auto', label: 'Automático' },
+                  { id: 'local_only', label: 'Solo local' },
+                ] as { id: CorrectionMode; label: string }[]).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={displayPrefs.correctionMode === opt.id}
+                    onClick={() => updateDisplay({ correctionMode: opt.id })}
+                    className={`min-h-11 rounded-full border px-3.5 font-bold ${
+                      displayPrefs.correctionMode === opt.id
+                        ? 'border-[var(--ink)] bg-[var(--ink)] text-white'
+                        : 'border-[var(--border)] bg-[var(--bg)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
         </section>
 
         {/* Sync, Backup, Quarantined Events & Failed Uploads */}
