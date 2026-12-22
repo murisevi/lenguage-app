@@ -13,7 +13,7 @@ import {
   type WritingFeedback,
 } from '@lenguage/core';
 import { danishPack } from '@lenguage/lang-da';
-import { assertSafeServerConfig, createApp, timingSafeTokenEqual, type AppOptions } from '../src/app.ts';
+import { assertSafeServerConfig, createApp, resolveHostname, timingSafeTokenEqual, type AppOptions } from '../src/app.ts';
 import { detectMetaCharset } from '../src/importer.ts';
 import { SqliteSyncStore } from '../src/store.ts';
 
@@ -367,6 +367,13 @@ describe('QA-24 · API hardening (timing-safe auth, rate limiting, startup guard
     expect(() => assertSafeServerConfig({ OPENAI_API_KEY: 'sk-openai' })).toThrow();
     expect(() => assertSafeServerConfig({ ANTHROPIC_API_KEY: 'sk-ant', API_AUTH_TOKEN: 'tok' })).not.toThrow();
     expect(() => assertSafeServerConfig({ ANTHROPIC_API_KEY: 'sk-ant', ALLOW_UNAUTHENTICATED_AI: '1' })).not.toThrow();
+  });
+
+  test('without a token the API only listens on this machine', () => {
+    expect(resolveHostname({})).toBe('127.0.0.1');
+    expect(resolveHostname({ API_AUTH_TOKEN: '  ' })).toBe('127.0.0.1');
+    expect(resolveHostname({ API_AUTH_TOKEN: 'tok' })).toBe('0.0.0.0');
+    expect(resolveHostname({ API_HOST: '100.64.0.7' })).toBe('100.64.0.7');
   });
 });
 

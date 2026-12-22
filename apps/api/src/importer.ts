@@ -35,6 +35,22 @@ const PRIVATE_V4: [string, number][] = [
   ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 4], ['240.0.0.0', 4],
 ];
 
+/** The eight 16-bit groups of a valid IPv6 address, in any of its spellings (`::`, dotted tail, zone id). */
+function ipv6Groups(address: string): number[] {
+  const plain = address.split('%')[0]!.replace(/(\d+\.\d+\.\d+\.\d+)$/, (dotted) => {
+    const value = ipv4ToInt(dotted);
+    return `${(value >>> 16).toString(16)}:${(value & 0xffff).toString(16)}`;
+  });
+  const parse = (part: string | undefined) => (part ? part.split(':').map((group) => parseInt(group, 16)) : []);
+  const [head, tail] = plain.split('::');
+  const start = parse(head);
+  const end = parse(tail);
+  return [...start, ...Array<number>(8 - start.length - end.length).fill(0), ...end];
+}
+
+const embeddedIpv4 = (high: number, low: number) => [high >>> 8, high & 0xff, low >>> 8, low & 0xff].join('.');
+
+/** True unless the address is publicly routable. IPv4 addresses carried inside IPv6 are checked as IPv4. */
 export function isPrivateAddress(address: string): boolean {
   const version = isIP(address);
   if (version === 4) {
@@ -42,10 +58,18 @@ export function isPrivateAddress(address: string): boolean {
     return PRIVATE_V4.some(([base, bits]) => (value >>> (32 - bits)) === (ipv4ToInt(base) >>> (32 - bits)));
   }
   if (version === 6) {
-    const lower = address.toLowerCase();
-    const mapped = lower.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-    if (mapped) return isPrivateAddress(mapped[1]!);
-    return lower === '::' || lower === '::1' || /^f[cd]/.test(lower) || /^fe[89ab]/.test(lower) || lower.startsWith('ff');
+    const groups = ipv6Groups(address);
+    const [a, b, c] = groups as [number, number, number];
+    const zeroUntil = (end: number) => groups.slice(0, end).every((group) => group === 0);
+    // ::ffff:0:0/96 (IPv4-mapped) and 64:ff9b::/96 (NAT64)
+    const mapped = zeroUntil(5) && groups[5] === 0xffff;
+    const nat64 = a === 0x64 && b === 0xff9b && groups.slice(2, 6).every((group) => group === 0);
+    if (mapped || nat64) return isPrivateAddress(embeddedIpv4(groups[6]!, groups[7]!));
+    if (a === 0x2002) return isPrivateAddress(embeddedIpv4(b, c)); // 6to4
+    // Teredo (2001::/32) and documentation (2001:db8::/32) never host a real article.
+    if (a === 0x2001 && (b === 0 || b === 0xdb8)) return true;
+    // Only 2000::/3 is assigned to public hosts: loopback, link-local, unique-local and the rest are out.
+    return (a & 0xe000) !== 0x2000;
   }
   return true;
 }

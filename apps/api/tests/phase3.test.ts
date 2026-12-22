@@ -191,10 +191,12 @@ describe('URL importer', () => {
   });
 
   test('recognises private and loopback addresses', () => {
-    for (const address of ['127.0.0.1', '10.1.2.3', '172.20.0.1', '192.168.1.10', '169.254.169.254', '::1', 'fd00::1', '::ffff:10.0.0.1']) {
+    for (const address of ['127.0.0.1', '10.1.2.3', '172.20.0.1', '192.168.1.10', '169.254.169.254', '::1', 'fd00::1', '::ffff:10.0.0.1',
+      // The same private targets spelled in other ways
+      '::ffff:7f00:1', '::ffff:c0a8:101', '0:0:0:0:0:ffff:a00:1', '::7f00:1', '64:ff9b::7f00:1', '2002:c0a8:101::1', 'fe80::1%eth0', 'fec0::1', '::', 'ff02::1']) {
       expect(isPrivateAddress(address)).toBe(true);
     }
-    for (const address of ['93.184.216.34', '2a00:1450:4001:80b::200e']) expect(isPrivateAddress(address)).toBe(false);
+    for (const address of ['93.184.216.34', '2a00:1450:4001:80b::200e', '::ffff:93.184.216.34', '64:ff9b::5db8:d822']) expect(isPrivateAddress(address)).toBe(false);
   });
 
   test('fetches public pages and blocks private targets, also after a redirect', async () => {
@@ -210,7 +212,7 @@ describe('URL importer', () => {
     expect(ok.status).toBe(200);
     expect(await ok.json()).toMatchObject({ title: 'Ny metro åbner', paragraphs: 2 });
 
-    for (const url of ['http://localhost:8787/api/health', 'http://192.168.1.1/', 'https://evil.example/', 'file:///etc/passwd']) {
+    for (const url of ['http://localhost:8787/api/health', 'http://192.168.1.1/', 'http://[::ffff:127.0.0.1]:8787/api/health', 'http://[::ffff:c0a8:101]/', 'https://evil.example/', 'file:///etc/passwd']) {
       expect((await app.request('/api/import/url', json({ url }))).status).toBe(400);
     }
     expect((await app.request('/api/import/url', json({ url: 'https://www.dr.dk/audio.mp3' }))).status).toBe(415);

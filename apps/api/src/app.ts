@@ -105,6 +105,14 @@ export function assertSafeServerConfig(env: Record<string, string | undefined> =
   }
 }
 
+/**
+ * Address the server listens on. Without `API_AUTH_TOKEN` anyone who reaches the port can read and write
+ * the learner's data, so only this machine may connect unless `API_HOST` says otherwise.
+ */
+export function resolveHostname(env: Record<string, string | undefined> = process.env): string {
+  return env.API_HOST?.trim() || (env.API_AUTH_TOKEN?.trim() ? '0.0.0.0' : '127.0.0.1');
+}
+
 function formatZodIssues(error: z.ZodError): string {
   const formatted = error.issues
     .map((issue) => (issue.path.length ? `${issue.path.join('.')}: ${issue.message}` : issue.message))
