@@ -37,6 +37,7 @@ import { TimingEditor } from '../components/TimingEditor.tsx';
 import type { TutorContext } from '../components/TutorPanel.tsx';
 import { WritingPractice } from '../components/WritingPractice.tsx';
 import { learnerNode, useLearner } from '../state/LearnerProvider.tsx';
+import { shuffledOrder } from '../state/quiz.ts';
 
 const ATTACHED_CLOSING_PUNCT = /^[.,!?:;…)\]}»”"']+$/u;
 const ATTACHED_OPENING_PUNCT = /^[(\[{«“"¿¡]+$/u;
@@ -114,6 +115,10 @@ function ReaderContent({ contentId }: { contentId: string }) {
   const [pauseSeconds, setPauseSeconds] = useState<0 | 1 | 2 | 4>(0);
   const [listenPasses, setListenPasses] = useState(0);
   const [gistAnswers, setGistAnswers] = useState<Record<string, number>>({});
+  const gistOrders = useMemo(
+    () => new Map((content?.gistQuestions ?? []).map((q) => [q.id, shuffledOrder(q.options.length)])),
+    [content?.id] // eslint-disable-line react-hooks/exhaustive-deps
+  );
   const [gistReported, setGistReported] = useState<number | null>(null);
   const [activeCollection, setActiveCollection] = useState('Favoritas');
   const [issueKind, setIssueKind] = useState<'audio_mismatch' | 'translation' | 'other'>('audio_mismatch');
@@ -931,7 +936,8 @@ function ReaderContent({ contentId }: { contentId: string }) {
                     <div key={q.id} className="flex flex-col gap-2">
                       <p className="text-sm font-bold">{q.promptEs}</p>
                       <div className="flex flex-col gap-1.5">
-                        {q.options.map((opt, optIdx) => {
+                        {gistOrders.get(q.id)!.map((optIdx) => {
+                          const opt = q.options[optIdx]!;
                           const selected = chosen === optIdx;
                           const isRight = optIdx === q.correctIndex;
                           let style = 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink)]';

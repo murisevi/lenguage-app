@@ -2,6 +2,7 @@ import { Check, Eye, Volume2, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import type { AudioClip } from '../audio/playback.ts';
 import { useAudioPlayback } from '../audio/speechEngine.ts';
+import { shuffledOrder, transcriptNeededLater } from '../state/quiz.ts';
 
 export interface QuizQuestion {
   id: string;
@@ -51,9 +52,18 @@ export function ChoiceQuiz({
   const [picked, setPicked] = useState<number | null>(null);
   const [plays, setPlays] = useState(0);
   const [showTranscript, setShowTranscript] = useState(false);
+  // Texts opened so far: they still help with the next questions about the same conversation.
+  const [seenTranscripts, setSeenTranscripts] = useState<ReadonlySet<string>>(new Set());
+  const [optionOrders] = useState(() => questions.map((entry) => shuffledOrder(entry.options.length)));
   const [startedAt, setStartedAt] = useState(() => Date.now());
   const question = questions[index];
   if (!question) return null;
+  const heldBack = transcriptNeededLater(questions, index);
+
+  const openTranscript = () => {
+    setShowTranscript(true);
+    setSeenTranscripts((prev) => new Set(prev).add(question.transcript!));
+  };
 
   const play = () => {
     if (!question.audio) return;
@@ -69,7 +79,7 @@ export function ChoiceQuiz({
       questionId: question.id,
       correct: optionIndex === question.correctIndex,
       replays: Math.max(0, plays - 1),
-      usedTranscript: showTranscript,
+      usedTranscript: question.transcript !== undefined && seenTranscripts.has(question.transcript),
       durationMs: Date.now() - startedAt,
     };
     setAnswers((prev) => [...prev, answer]);
@@ -109,10 +119,10 @@ export function ChoiceQuiz({
           <span className="text-xs text-[var(--muted)]">
             {plays === 0 ? 'Toca para escuchar' : plays === 1 ? 'Escuchado 1 vez' : `Escuchado ${plays} veces`}
           </span>
-          {question.transcript && !showTranscript && (
+          {question.transcript && !showTranscript && !(heldBack && picked !== null) && (
             <button
               type="button"
-              onClick={() => setShowTranscript(true)}
+              onClick={openTranscript}
               className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-[var(--border)] px-3 text-xs font-bold"
             >
               <Eye className="h-4 w-4" /> Ver texto (cuenta como ayuda)
@@ -133,7 +143,8 @@ export function ChoiceQuiz({
       )}
 
       <div className="grid grid-cols-1 gap-2">
-        {question.options.map((option, optionIndex) => {
+        {optionOrders[index]!.map((optionIndex) => {
+          const option = question.options[optionIndex]!;
           const isCorrect = optionIndex === question.correctIndex;
           const isPicked = picked === optionIndex;
           let cls = 'border-2 border-[var(--ink)]/20 bg-[var(--surface)] hover:border-[var(--ink)]';
@@ -170,7 +181,12 @@ export function ChoiceQuiz({
             {picked === question.correctIndex ? 'Correcto.' : `No: era «${question.options[question.correctIndex]?.label}».`}
             {question.explanationEs ? ` ${question.explanationEs}` : ''}
           </p>
-          {question.transcript && !showTranscript && (
+          {heldBack && !showTranscript && (
+            <p className="text-xs text-[var(--muted)]">
+              Verás el texto al acabar las preguntas de esta conversación.
+            </p>
+          )}
+          {question.transcript && !showTranscript && !heldBack && (
             <p lang={langTag} className="whitespace-pre-line rounded-2xl bg-[var(--bg)] p-3 text-sm">{question.transcript}</p>
           )}
           <button
