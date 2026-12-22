@@ -1,4 +1,4 @@
-import { Link, useParams } from '@tanstack/react-router';
+import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import {
   AlertCircle,
   ArrowLeft,
@@ -33,8 +33,9 @@ import type { TutorContext } from '../components/TutorPanel.tsx';
 import { WritingPractice } from '../components/WritingPractice.tsx';
 import { ChoiceQuiz } from '../components/ChoiceQuiz.tsx';
 import { createActiveTimer } from '../state/activeTime.ts';
-import { practiceItemToQuiz } from '../state/quiz.ts';
+import { practiceItemToQuiz, shuffledOrder } from '../state/quiz.ts';
 import { learnerNode, useLearner } from '../state/LearnerProvider.tsx';
+import { assessUnitWork } from '../state/unitWork.ts';
 
 type UnitStepId = 'theory' | 'vocab' | 'practice' | 'dialogue' | 'production';
 
@@ -111,6 +112,7 @@ function UnitRunner({ unitId }: { unitId: string }) {
   } = useLearner();
 
   const entry = useMemo(() => findCourseUnit(pack, unitId), [pack, unitId]);
+  const navigate = useNavigate();
   const audio = useAudioPlayback();
   const recorder = useVoiceRecorder();
 
@@ -160,6 +162,15 @@ function UnitRunner({ unitId }: { unitId: string }) {
 
   // Guided practice state
   const [practiceIdx, setPracticeIdx] = useState(() => savedProgress?.practiceIdx ?? 0);
+  const optionOrders = useMemo(
+    () =>
+      new Map(
+        (entry?.unit.practiceItems ?? []).flatMap((item) =>
+          item.kind === 'build_sentence' ? [] : [[item.id, shuffledOrder(item.options.length)] as const]
+        )
+      ),
+    [entry]
+  );
   const [selectedChoice, setSelectedChoice] = useState<number | null>(null);
   const [builtOrder, setBuiltOrder] = useState<number[]>([]);
   const [practiceChecked, setPracticeChecked] = useState<{ correct: boolean } | null>(null);
@@ -186,6 +197,14 @@ function UnitRunner({ unitId }: { unitId: string }) {
   const timerRef = useRef(createActiveTimer());
   const finishedRef = useRef(false);
   const lastSavedRef = useRef('');
+  const heardRef = useRef(new Set(savedProgress?.heardSentences ?? []));
+  const [heardCount, setHeardCount] = useState(heardRef.current.size);
+  const markHeard = (idx: number) => {
+    setSentenceIdx(idx);
+    heardRef.current.add(idx);
+    setHeardCount(heardRef.current.size);
+  };
+  const dialogueMsSoFar = () => (savedProgress?.dialogueMs ?? 0) + (timerRef.current.byStep().dialogue ?? 0);
   const saveProgress = (force = false) => {
     if (finishedRef.current || !entry || projection.completedUnitIds.has(entry.unit.id)) return;
     const payload = {
@@ -194,10 +213,12 @@ function UnitRunner({ unitId }: { unitId: string }) {
       practiceIdx,
       practiceResults,
       sentenceIdx,
+      heardSentences: heardRef.current.size > 0 ? [...heardRef.current] : undefined,
+      dialogueMs: Math.round(dialogueMsSoFar()) || undefined,
       draft: draftRef.current.trim() ? draftRef.current.slice(0, 2000) : undefined,
       activeMs: Math.round((savedProgress?.activeMs ?? 0) + timerRef.current.totalMs()),
     };
-    const signature = JSON.stringify({ ...payload, activeMs: 0 });
+    const signature = JSON.stringify({ ...payload, activeMs: 0, dialogueMs: 0 });
     if (!force && signature === lastSavedRef.current) return;
     // Nothing done yet: opening a unit is not progress.
     if (!savedProgress && stepIdx === 0 && practiceIdx === 0 && !payload.draft && Object.keys(practiceResults).length === 0) return;
@@ -265,6 +286,17 @@ function UnitRunner({ unitId }: { unitId: string }) {
   const practiceTotal = unit.practiceItems.length;
   const practiceCorrect = Object.values(practiceResults).filter(Boolean).length;
 
+  const currentWork = () =>
+    assessUnitWork({
+      practiceTotal,
+      practiceAnswered: Object.keys(practiceResults).length,
+      sentenceCount: dialogue?.sentences.length ?? 0,
+      sentencesHeard: heardCount,
+      dialogueMs: dialogueMsSoFar(),
+      hasProduction: Boolean(unit.production),
+      wrote: prodSubmitted,
+    });
+
   const resetPracticeItemState = () => {
     setSelectedChoice(null);
     setBuiltOrder([]);
@@ -278,8 +310,17 @@ function UnitRunner({ unitId }: { unitId: string }) {
     setStepIdx(Math.max(0, Math.min(steps.length - 1, index)));
   };
 
-  const finishUnit = async (outcome: 'completed' | 'skipped' | 'tested_out') => {
+  const finishUnit = async (requested: 'completed' | 'skipped' | 'tested_out') => {
     if (completingRef.current) return;
+    const work = currentWork();
+    // Steps can be jumped over: reaching the end without doing any of them is skipping the unit.
+    const outcome = requested === 'completed' && !work.worked ? 'skipped' : requested;
+    if (outcome === 'skipped' && alreadyDone) {
+      audio.stop();
+      void navigate({ to: '/course' });
+      return;
+    }
+    const studiedDialogue = outcome === 'completed' && work.dialogueStudied ? dialogue : undefined;
     completingRef.current = true;
     finishedRef.current = true;
     setSaving(true);
@@ -290,7 +331,7 @@ function UnitRunner({ unitId }: { unitId: string }) {
       const byStep = timerRef.current.byStep();
       // Time spent before resuming (on this or another device) counts too.
       const activeMs = Object.values(byStep).reduce((sum, ms) => sum + ms, 0) + (resumedFrom.current?.activeMs ?? 0);
-      const dialogueMs = dialogue && outcome === 'completed' ? Math.max(30_000, byStep.dialogue ?? 0) : 0;
+      const dialogueMs = studiedDialogue ? dialogueMsSoFar() : 0;
       const productionMs = prodSubmitted ? (byStep.production ?? 0) : 0;
       const unitOnlyMs = Math.max(0, activeMs - dialogueMs - productionMs);
 
@@ -304,9 +345,9 @@ function UnitRunner({ unitId }: { unitId: string }) {
         deferredIds = res.deferred;
       }
 
-      if (outcome === 'completed' && dialogue) {
+      if (studiedDialogue) {
         await completeContentWithImplicitExposures({
-          content: dialogue,
+          content: studiedDialogue,
           mode: 'input',
           durationMs: dialogueMs,
           lookedUpNodeIds: lookedUpIds,
@@ -343,6 +384,12 @@ function UnitRunner({ unitId }: { unitId: string }) {
       void finishUnit('completed');
     }
   };
+
+  const lastStepWork = currentWork();
+  const pendingSteps = [
+    ...(practiceTotal > 0 && !lastStepWork.practiced ? ['Practicar'] : []),
+    ...(dialogue && !lastStepWork.dialogueStudied ? ['Diálogo'] : []),
+  ];
 
   // ============================================================================
   // Render Unit Completion Summary
@@ -862,7 +909,8 @@ function UnitRunner({ unitId }: { unitId: string }) {
               </div>
 
               <div className="grid grid-cols-1 gap-2.5">
-                {activePractice.options.map((opt, idx) => {
+                {optionOrders.get(activePractice.id)!.map((idx) => {
+                  const opt = activePractice.options[idx]!;
                   const isCorrect = idx === activePractice.correctIndex;
                   const isPicked = selectedChoice === idx;
                   let cls = 'border-2 border-[var(--ink)]/20 bg-[var(--surface)] hover:border-[var(--ink)]';
@@ -928,7 +976,8 @@ function UnitRunner({ unitId }: { unitId: string }) {
               </div>
 
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                {activePractice.options.map((opt, idx) => {
+                {optionOrders.get(activePractice.id)!.map((idx) => {
+                  const opt = activePractice.options[idx]!;
                   const isCorrect = idx === activePractice.correctIndex;
                   const isPicked = selectedChoice === idx;
                   let cls = 'border-2 border-[var(--ink)]/20 bg-[var(--surface)] hover:border-[var(--ink)]';
@@ -1202,7 +1251,7 @@ function UnitRunner({ unitId }: { unitId: string }) {
                 } else {
                   audio.play(
                     dialogue.sentences.map((s) => sentenceClip(s, pack.bcp47SpeechTag, preferSlow)),
-                    { onStart: (index) => setSentenceIdx(index) }
+                    { onStart: (index) => markHeard(index) }
                   );
                 }
               }}
@@ -1218,7 +1267,7 @@ function UnitRunner({ unitId }: { unitId: string }) {
                 onClick={() =>
                   audio.play(
                     dialogue.sentences.slice(sentenceIdx).map((s) => sentenceClip(s, pack.bcp47SpeechTag, preferSlow)),
-                    { onStart: (index) => setSentenceIdx(sentenceIdx + index) }
+                    { onStart: (index) => markHeard(sentenceIdx + index) }
                   )
                 }
                 className="inline-flex h-10 items-center gap-2 rounded-full border border-[var(--ink)] px-4 text-xs font-bold"
@@ -1284,7 +1333,7 @@ function UnitRunner({ unitId }: { unitId: string }) {
                     type="button"
                     aria-label="Escuchar frase"
                     onClick={() =>
-                      (setSentenceIdx(s.idx), audio.play([sentenceClip(s, pack.bcp47SpeechTag, preferSlow)]))
+                      audio.play([sentenceClip(s, pack.bcp47SpeechTag, preferSlow)], { onStart: () => markHeard(s.idx) })
                     }
                     className="flex h-9 w-9 flex-none items-center justify-center rounded-full border border-[var(--ink)] bg-[var(--strand-fluency)]"
                   >
@@ -1454,7 +1503,13 @@ function UnitRunner({ unitId }: { unitId: string }) {
             </div>
           )}
 
-          <div className="mt-auto pt-4">
+          <div className="mt-auto flex flex-col gap-2 pt-4">
+            {pendingSteps.length > 0 && (
+              <p className="text-xs text-[var(--muted)]">
+                Sin hacer: {pendingSteps.join(' y ')}.{' '}
+                {lastStepWork.worked ? 'Solo contará lo que has hecho.' : 'Quedará como omitida, no como completada.'}
+              </p>
+            )}
             <button
               type="button"
               disabled={saving}
@@ -1464,9 +1519,13 @@ function UnitRunner({ unitId }: { unitId: string }) {
               <Check className="h-4 w-4" />
               {saving
                 ? 'Guardando…'
-                : prodSubmitted
-                  ? 'Completar unidad'
-                  : 'Completar unidad sin escribir'}
+                : !lastStepWork.worked
+                  ? alreadyDone
+                    ? 'Volver al curso'
+                    : 'Omitir unidad'
+                  : prodSubmitted
+                    ? 'Completar unidad'
+                    : 'Completar unidad sin escribir'}
             </button>
           </div>
         </div>

@@ -141,6 +141,19 @@ describe('weekly goal (1.2, 5.1)', () => {
   });
 });
 
+describe('sessions without any block done', () => {
+  test('do not count as a session nor keep the streak', () => {
+    const session = (blocksDone: number) => ({
+      ...at('2026-12-10T10:00:00Z'),
+      kind: 'session_completed' as const,
+      payload: { mode: 'standard' as const, durationMs: 5_000, plannedMinutes: 20, blocksDone, blocksPlanned: 4 },
+    });
+    expect(project([session(0)]).streakDays).toBe(0);
+    expect(project([session(0)]).activityByDay.get('2026-12-10')?.sessionsCompleted ?? 0).toBe(0);
+    expect(project([session(1)]).streakDays).toBe(1);
+  });
+});
+
 describe('coverage without assessable words (1.3)', () => {
   const item = (text: string, tokens: ContentItem['sentences'][number]['tokens']): ContentItem => ({
     id: 'c', languageId: 'da-DK', sourceType: 'imported_article', title: 't', subtitleEs: '', levelBand: 'A1',
@@ -181,6 +194,24 @@ describe('coverage without assessable words (1.3)', () => {
     expect(report.band).not.toBe('unassessable');
     expect(report.totalLexicalTokens).toBe(2);
     expect(report.figureTokens).toBe(1);
+  });
+
+  test('a word that had to be looked up is not familiar until it is read without help or reviewed', () => {
+    const text = item('Hun mener.', [{ surface: 'Hun', nodeId: 'da:hun' }, { surface: 'mener', nodeId: 'da:mene' }, { surface: '.', isPunctuation: true }]);
+    const read = (createdAt: string, nodeId: string, lookedUp: boolean) => ({
+      ...at(createdAt), kind: 'implicit_exposure' as const, payload: { nodeId, contentId: 'c', mode: 'read' as const, lookedUp },
+    });
+    const first = [read('2026-12-07T10:00:00Z', 'da:hun', false), read('2026-12-07T10:00:00Z', 'da:mene', true)];
+    expect(computeContentCoverage(text, project(first))).toMatchObject({ familiarPct: 50, unknownNodeIds: ['da:mene'] });
+
+    const again = read('2026-12-08T10:00:00Z', 'da:mene', false);
+    expect(computeContentCoverage(text, project([...first, again])).familiarPct).toBe(100);
+
+    const enrolled = {
+      ...at('2026-12-07T10:01:00Z'), kind: 'card_enrolled' as const,
+      payload: { nodeId: 'da:mene', skill: 'listening_meaning' as const, source: 'lookup' as const },
+    };
+    expect(computeContentCoverage(text, project([...first, enrolled])).familiarPct).toBe(100);
   });
 });
 

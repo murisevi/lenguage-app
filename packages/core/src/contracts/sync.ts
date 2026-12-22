@@ -238,6 +238,8 @@ export const LearningEventSchema = z.discriminatedUnion('kind', [
       practiceIdx: z.number().int().nonnegative(),
       practiceResults: z.record(z.string(), z.boolean()).optional(),
       sentenceIdx: z.number().int().nonnegative().optional(),
+      heardSentences: z.array(z.number().int().nonnegative()).max(5000).optional(),
+      dialogueMs: z.number().nonnegative().optional(),
       draft: z.string().max(2000).optional(),
       activeMs: z.number().nonnegative(),
     }),

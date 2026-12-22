@@ -596,6 +596,9 @@ export interface UnitProgressSavedEvent extends BaseLearningEvent {
     practiceResults?: Record<string, boolean>;
     /** Last dialogue sentence played. */
     sentenceIdx?: number;
+    /** Dialogue sentences played so far, and active time with the dialogue on screen. */
+    heardSentences?: number[];
+    dialogueMs?: number;
     /** Unsent text of the writing step. */
     draft?: string;
     activeMs: number;
@@ -836,6 +839,8 @@ export interface NodeProgress {
   explicitKnownOverride: boolean;
   exposures: number;
   lookups: number;
+  /** The last time the word came up in a text, the learner had to look it up. */
+  neededLookup: boolean;
   receptiveStability: number;
   productiveStability: number;
 }
@@ -939,6 +944,8 @@ export interface UnitProgressView {
   practiceIdx: number;
   practiceResults: Record<string, boolean>;
   sentenceIdx?: number;
+  heardSentences?: number[];
+  dialogueMs?: number;
   draft?: string;
   activeMs: number;
   updatedAt: string;

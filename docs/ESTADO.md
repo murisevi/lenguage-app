@@ -128,6 +128,13 @@ En la rama `mejoras-investigacion` se han implementado los 16 bloques del [plan 
       - `apps/api/src/app.ts` registra `DEFAULT_PACKS = { [danishPack.id]: danishPack }`.
     - **Emparejamiento revocable.** `POST /api/devices/pair-code` (solo token maestro, 8 caracteres, 10 min), `POST /api/devices/pair`, `GET /api/devices` y `DELETE /api/devices/:id`, con hashes SHA-256 en SQLite y PostgreSQL (`pairing_codes`, `paired_devices`) y controles en **Progreso**.
 
+13. **Bloque de confianza (22/12/2026).**
+    - En «Solo local», las frases que escribe el alumno tampoco se sincronizan, ni siquiera si después cambia de modo. Lo que ya se había enviado sigue en el servidor.
+    - Borrar un texto importado lo retira de los demás dispositivos. Si otro dispositivo lo editó después del borrado, gana la edición. Con PostgreSQL hay que ejecutar `db:push` (tabla `deleted_contents`).
+    - El importador rechaza direcciones privadas también en sus formas IPv6, y la API sin token solo escucha en `127.0.0.1`.
+    - Las opciones de respuesta salen barajadas y el texto de una conversación espera a su última pregunta.
+    - Las unidades, los bloques de lectura y fluidez y las sesiones sin nada hecho quedan como omitidos y no cuentan para la racha. Una palabra consultada no cuenta como conocida hasta que se lee sin ayuda o entra en el repaso.
+
 ### Pendiente por depender de personas, grabaciones o dispositivos físicos
 
 Estas medidas tienen ya su estructura de datos o herramienta preparada en el repositorio, pero siguen abiertas hasta realizar trabajo fuera del código:

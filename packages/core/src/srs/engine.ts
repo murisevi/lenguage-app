@@ -171,6 +171,7 @@ function getOrCreateNodeProgress(
       explicitKnownOverride: false,
       exposures: 0,
       lookups: 0,
+      neededLookup: false,
       receptiveStability: 0,
       productiveStability: 0,
     };
@@ -436,6 +437,7 @@ export function projectLearnerState(
         const { nodeId, lookedUp } = event.payload;
         const np = getOrCreateNodeProgress(nodes, nodeId);
         np.exposures += 1;
+        np.neededLookup = lookedUp;
 
         // Implicit review: comprehending a word in context without looking it up gives
         // a conservative fractional stability boost if the card is in the sweet spot.
@@ -497,6 +499,7 @@ export function projectLearnerState(
         const { nodeId, addedToSrs } = event.payload;
         const np = getOrCreateNodeProgress(nodes, nodeId);
         np.lookups += 1;
+        np.neededLookup = true;
         // Inspecting a word NEVER auto-penalizes; enrollment only happens when explicitly requested
         if (addedToSrs) {
           const key = makeCardKey(nodeId, 'listening_meaning');
@@ -566,7 +569,9 @@ export function projectLearnerState(
       }
 
       case 'session_completed': {
-        const { mode, durationMs } = event.payload;
+        const { mode, durationMs, blocksDone, blocksPlanned } = event.payload;
+        // Every block skipped: nothing was studied, so it is neither a session nor a day of the streak.
+        if (blocksDone === 0 && blocksPlanned > 0) break;
         const day = getOrCreateDayActivity(dayNum);
         day.sessionsCompleted += 1;
         if (mode === 'standard') {
@@ -652,7 +657,8 @@ export function projectLearnerState(
       }
 
       case 'unit_progress_saved': {
-        const { unitId, stepId, practiceIdx, practiceResults, sentenceIdx, draft, activeMs } = event.payload;
+        const { unitId, stepId, practiceIdx, practiceResults, sentenceIdx, heardSentences, dialogueMs, draft, activeMs } =
+          event.payload;
         const previous = unitProgress.get(unitId);
         let otherDraft = previous?.otherDraft;
         const text = draft?.trim() ? draft : undefined;
@@ -666,6 +672,8 @@ export function projectLearnerState(
           practiceIdx,
           practiceResults: practiceResults ?? {},
           sentenceIdx,
+          heardSentences,
+          dialogueMs,
           draft: text,
           activeMs,
           updatedAt: event.createdAt,

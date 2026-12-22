@@ -50,7 +50,7 @@ export interface ContentCoverageReport {
   unknownTokens: number;
   /** Strict % of tokens with status === 'known' (or transparent known compounds) */
   knownPct: number;
-  /** % of tokens either known or actively learning (useful for A0/A1 scaffolding) */
+  /** % of tokens known, in review or read before without looking them up (useful for A0/A1 scaffolding) */
   familiarPct: number;
   unknownNodeIds: NodeId[];
   /** Figures such as prices or clock times (left out of the lexical count). */
@@ -85,6 +85,17 @@ export function computeContentCoverage(
     return false;
   };
 
+  // Met before and understood without help, or already in review: looking a word up does not make it familiar.
+  const isNodeFamiliar = (nodeId: NodeId): boolean => {
+    const np = projection.nodes.get(nodeId);
+    if (np?.status !== 'learning') return false;
+    return (
+      !np.neededLookup ||
+      projection.cards.has(makeCardKey(nodeId, 'listening_meaning')) ||
+      projection.cards.has(makeCardKey(nodeId, 'production_cloze'))
+    );
+  };
+
   let totalLexicalTokens = 0;
   let knownTokens = 0;
   let learningTokens = 0;
@@ -100,7 +111,7 @@ export function computeContentCoverage(
 
       if (isNodeKnown(token.nodeId)) {
         knownTokens += 1;
-      } else if (projection.nodes.get(token.nodeId)?.status === 'learning') {
+      } else if (isNodeFamiliar(token.nodeId)) {
         learningTokens += 1;
       } else {
         unknownTokens += 1;

@@ -49,6 +49,8 @@ interface SavedSessionProgress {
   blockId: string;
   blockIndex: number;
   itemIndex: number;
+  /** Blocks finished, not counting the skipped ones. */
+  blocksDone: number;
   updatedAt: string;
 }
 
@@ -72,6 +74,7 @@ function readSavedSessionProgress(): SavedSessionProgress | null {
       blockId: parsed.blockId,
       blockIndex: Math.max(0, Math.floor(parsed.blockIndex)),
       itemIndex: Math.max(0, Math.floor(parsed.itemIndex)),
+      blocksDone: typeof parsed.blocksDone === 'number' ? Math.max(0, Math.floor(parsed.blocksDone)) : 0,
       updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
     };
   } catch {
@@ -233,11 +236,11 @@ function SessionRunner({ mode, pendingOnly = false }: { mode: SavedSessionProgre
   const [initialResume] = useState(() => {
     const saved = pendingOnly ? null : readSavedSessionProgress();
     if (!saved || saved.dayKey !== projection.todayKey || saved.mode !== mode) {
-      return { blockIdx: 0, itemIndex: 0 };
+      return { blockIdx: 0, itemIndex: 0, blocksDone: 0 };
     }
     const matchedIdx = plan.blocks.findIndex((b) => b.id === saved.blockId);
-    if (matchedIdx < 0) return { blockIdx: 0, itemIndex: 0 };
-    return { blockIdx: matchedIdx, itemIndex: saved.itemIndex };
+    if (matchedIdx < 0) return { blockIdx: 0, itemIndex: 0, blocksDone: 0 };
+    return { blockIdx: matchedIdx, itemIndex: saved.itemIndex, blocksDone: Math.min(saved.blocksDone, matchedIdx) };
   });
 
   const initialBlock = plan.blocks[initialResume.blockIdx];
@@ -261,7 +264,7 @@ function SessionRunner({ mode, pendingOnly = false }: { mode: SavedSessionProgre
     writingDone: false,
     inputCompletedTitle: null,
     fluencyCompletedTitle: null,
-    blocksDone: initialResume.blockIdx,
+    blocksDone: initialResume.blocksDone,
     minutesByStrand: { input: 0, study: 0, output: 0, fluency: 0 },
   }));
   const statsRef = useRef(stats);
@@ -362,15 +365,18 @@ function SessionRunner({ mode, pendingOnly = false }: { mode: SavedSessionProgre
       blockId: currentBlock.id,
       blockIndex: blockIdx,
       itemIndex,
+      blocksDone: stats.blocksDone,
       updatedAt: new Date().toISOString(),
     });
-  }, [blockIdx, cardIdx, currentBlock, done, mode, pendingOnly, percStep, projection.todayKey]);
+  }, [blockIdx, cardIdx, currentBlock, done, mode, pendingOnly, percStep, projection.todayKey, stats.blocksDone]);
 
   // Record session completion exactly once when done (QA-20)
   useEffect(() => {
     if (!done || completionRecordedRef.current || (pendingOnly && !plan.blocks.length)) return;
     completionRecordedRef.current = true;
     if (!pendingOnly) clearSavedSessionProgress();
+    // Every block skipped: there is no session to record.
+    if (statsRef.current.blocksDone === 0) return;
     const durationMs = Math.max(1000, Date.now() - sessionStartRef.current);
     void recordSessionCompleted({
       mode,
@@ -461,6 +467,10 @@ function SessionRunner({ mode, pendingOnly = false }: { mode: SavedSessionProgre
       exampleCount: 1,
     };
   };
+
+  // A block only counts when the learner did something in it; otherwise its button skips it.
+  const inputWorked = listenedInputIds.size > 0 || lookedUpInInput.size > 0 || revealedInputTransIds.size > 0;
+  const fluencyWorked = fluencyListened || Boolean(recorder.recordedUrl);
 
   // Idempotent block advancement guarded by expectedBlockId (QA-04)
   const advanceBlock = useCallback(
@@ -553,7 +563,7 @@ function SessionRunner({ mode, pendingOnly = false }: { mode: SavedSessionProgre
           </div>
         </div>
 
-        <h1 className="font-display text-4xl font-extrabold tracking-tight">{pendingOnly ? 'Ronda completada' : 'Hecho por hoy'}</h1>
+        <h1 className="font-display text-4xl font-extrabold tracking-tight">{stats.blocksDone === 0 ? 'Sesión sin hacer' : pendingOnly ? 'Ronda completada' : 'Hecho por hoy'}</h1>
 
         <section className="flex flex-col gap-4 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
           <div className="flex flex-wrap items-start justify-between gap-2">
@@ -1602,6 +1612,9 @@ function SessionRunner({ mode, pendingOnly = false }: { mode: SavedSessionProgre
             )}
 
             <div className="mt-auto flex flex-wrap gap-2.5 pt-4">
+              {!inputWorked && (
+                <p className="w-full text-xs text-[var(--muted)]">Escucha o consulta alguna frase para que este bloque cuente.</p>
+              )}
               <Link
                 to="/reader/$contentId"
                 params={{ contentId: blockContent.id }}
@@ -1614,6 +1627,10 @@ function SessionRunner({ mode, pendingOnly = false }: { mode: SavedSessionProgre
                 disabled={submitting}
                 onClick={async () => {
                   if (submittingRef.current) return;
+                  if (!inputWorked) {
+                    advanceBlock(currentBlock.id, false);
+                    return;
+                  }
                   submittingRef.current = true;
                   setSubmitting(true);
                   try {
@@ -1629,7 +1646,7 @@ function SessionRunner({ mode, pendingOnly = false }: { mode: SavedSessionProgre
                       newlyEnrolled = enrollRes.enrolled;
                       deferredCount = enrollRes.deferred.length;
                     }
-                    const durationMs = Math.max(60_000, Date.now() - stepStartMs);
+                    const durationMs = Date.now() - stepStartMs;
                     await completeContentWithImplicitExposures({
                       content: blockContent,
                       mode: 'input',
@@ -1659,7 +1676,7 @@ function SessionRunner({ mode, pendingOnly = false }: { mode: SavedSessionProgre
                 className="flex h-13 flex-1 items-center justify-center gap-2 rounded-full bg-[var(--ink)] text-sm font-bold text-white disabled:opacity-50"
               >
                 <Check className="h-4 w-4" />
-                {submitting ? 'Guardando…' : 'Completar y seguir'}
+                {submitting ? 'Guardando…' : inputWorked ? 'Completar y seguir' : 'Saltar bloque'}
               </button>
             </div>
           </div>
@@ -1772,15 +1789,22 @@ function SessionRunner({ mode, pendingOnly = false }: { mode: SavedSessionProgre
             {recorder.error && <p role="status" className="text-xs text-[var(--strand-output)]">{recorder.error}</p>}
 
             <div className="mt-auto pt-4">
+              {!fluencyWorked && (
+                <p className="mb-2 text-xs text-[var(--muted)]">Escúchalo o grábate para que este bloque cuente.</p>
+              )}
               <button
                 type="button"
                 disabled={submitting}
                 onClick={async () => {
                   if (submittingRef.current) return;
+                  if (!fluencyWorked) {
+                    advanceBlock(currentBlock.id, false);
+                    return;
+                  }
                   submittingRef.current = true;
                   setSubmitting(true);
                   try {
-                    const durationMs = Math.max(60_000, Date.now() - stepStartMs);
+                    const durationMs = Date.now() - stepStartMs;
                     await completeContentWithImplicitExposures({
                       content: blockContent,
                       mode: 'shadowing',
@@ -1801,7 +1825,7 @@ function SessionRunner({ mode, pendingOnly = false }: { mode: SavedSessionProgre
                 className="flex h-14 w-full items-center justify-center gap-2 rounded-full bg-[var(--ink)] text-base font-bold text-white disabled:opacity-50"
               >
                 <Check className="h-5 w-5" />
-                {submitting ? 'Guardando…' : 'Terminar sesión'}
+                {submitting ? 'Guardando…' : fluencyWorked ? 'Terminar sesión' : 'Terminar sin este bloque'}
               </button>
             </div>
           </div>
