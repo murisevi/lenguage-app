@@ -224,6 +224,27 @@ function clampPreferencesPatch(patch: Partial<LearnerPreferences>): Partial<Lear
   return clean;
 }
 
+const isLocalOnly = () => readDisplayPrefs().correctionMode === 'local_only';
+
+/** Correction with the pack's own rules, for texts that must not leave the device. */
+function reviewLocally(pack: LanguagePack, text: string): WritingFeedback | null {
+  const review = pack.reviewWriting?.(text);
+  if (!review) return null;
+  return {
+    correctedText: review.correctedText,
+    explanation:
+      review.explanation ??
+      (review.issues.length > 0
+        ? 'Revisión local con las reglas básicas del curso (modo «Solo local» activo).'
+        : 'Sin errores detectados por las reglas básicas locales.'),
+    isCorrect: review.issues.length === 0,
+    issues: review.issues,
+    reinforceNodeIds: [],
+    grammarNoteIds: review.grammarNoteIds,
+    provider: 'local_heuristic',
+  };
+}
+
 export function learnerNode(pack: LanguagePack, nodeId: NodeId, display: string, example?: string): KnowledgeNode {
   return {
     id: nodeId,
@@ -500,7 +521,7 @@ export function LearnerProvider({ children }: { children: ReactNode }) {
         kind: ev.kind,
         payload: ev.payload,
       } as LearningEvent;
-      await putValidatedEvent(event, 0);
+      await putValidatedEvent(event, 0, localDb, { localOnly: isLocalOnly() });
       scheduleSyncRef.current();
       return eventId;
     },
@@ -565,6 +586,13 @@ export function LearnerProvider({ children }: { children: ReactNode }) {
             ? latest.current.allContents.find((item) => item.id === submission.contentId)
             : undefined;
           let feedback: WritingFeedback | null;
+          if (isLocalOnly() || (await localDb.events.get(submission.eventId))?.privateText) {
+            feedback = reviewLocally(pack, submission.responseText);
+            if (!feedback) continue;
+            await appendEvent({ kind: 'production_feedback', payload: { submissionId: submission.eventId, feedback } });
+            corrected += 1;
+            continue;
+          }
           try {
             feedback = await requestWritingFeedback({
               languageId: pack.id,
@@ -601,7 +629,7 @@ export function LearnerProvider({ children }: { children: ReactNode }) {
       setInFlightVersion((version) => version + 1);
     }
     return corrected;
-  }, [appendEvent, isQueuedHere, pack.id]);
+  }, [appendEvent, isQueuedHere, pack]);
 
   const submitWriting = useCallback(
     async ({ prompt, responseText, contentId, durationMs, onSlow, followUpOf, focusKind }: WritingSubmissionInput): Promise<WritingSubmissionResult> => {
@@ -618,23 +646,9 @@ export function LearnerProvider({ children }: { children: ReactNode }) {
       });
       inFlight.current.add(submissionId);
       try {
-        const displayPrefs = readDisplayPrefs();
-        if (displayPrefs.correctionMode === 'local_only' && pack.reviewWriting) {
-          const local = pack.reviewWriting(responseText);
-          const feedback: WritingFeedback = {
-            correctedText: local.correctedText,
-            explanation:
-              local.explanation ??
-              (local.issues.length > 0
-                ? 'Revisión local con las reglas básicas del curso (modo «Solo local» activo).'
-                : 'Sin errores detectados por las reglas básicas locales.'),
-            isCorrect: local.issues.length === 0,
-            issues: local.issues,
-            reinforceNodeIds: [],
-            grammarNoteIds: local.grammarNoteIds,
-            provider: 'local_heuristic',
-          };
-          await appendEvent({ kind: 'production_feedback', payload: { submissionId, feedback } });
+        if (isLocalOnly()) {
+          const feedback = reviewLocally(pack, responseText);
+          if (feedback) await appendEvent({ kind: 'production_feedback', payload: { submissionId, feedback } });
           return { submissionId, feedback };
         }
         const content = contentId ? latest.current.allContents.find((item) => item.id === contentId) : undefined;
@@ -670,7 +684,7 @@ export function LearnerProvider({ children }: { children: ReactNode }) {
         setInFlightVersion((version) => version + 1);
       }
     },
-    [appendEvent, pack.id]
+    [appendEvent, pack]
   );
 
   const triggerSync = useCallback(async () => {

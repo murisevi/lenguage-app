@@ -17,6 +17,7 @@ import {
 } from '@lenguage/core';
 import {
   applyRemoteContentDelete,
+  asPrivateRow,
   clearPendingContentDelete,
   eventToRow,
   getLastSeqServer,
@@ -34,6 +35,8 @@ import {
   type LocalDbLike,
   type QuarantinedEventInfo,
 } from '../db/localDb.ts';
+import { readDisplayPrefs } from '../state/displayPrefs.ts';
+import { hasLearnerText, withoutLearnerText } from './privateText.ts';
 
 export type SyncState = 'idle' | 'syncing' | 'synced' | 'offline' | 'error' | 'unauthorized';
 
@@ -53,6 +56,8 @@ export interface SyncOptions {
   fetch?: typeof fetch;
   db?: LocalDbLike;
   isOffline?: () => boolean;
+  /** «Solo local» is on (default: the saved display preference). */
+  localOnly?: () => boolean;
 }
 
 export interface RequestOptions {
@@ -179,19 +184,32 @@ async function computePendingCount(db: LocalDbLike): Promise<number> {
 /** Sends every pending local event, quarantining any event rejected by the server so the queue never jams. */
 async function pushEvents(
   db: LocalDbLike,
-  fetchFn: typeof fetch
+  fetchFn: typeof fetch,
+  localOnly: () => boolean
 ): Promise<{ pushed: number; quarantineNote: string | null }> {
   let pushed = 0;
   let quarantineNote: string | null = null;
 
   for (;;) {
-    const batch = await db.events.where('synced').equals(0).limit(MAX_PUSH_EVENTS).toArray();
-    if (!batch.length) return { pushed, quarantineNote };
+    const pending = await db.events.where('synced').equals(0).limit(MAX_PUSH_EVENTS).toArray();
+    if (!pending.length) return { pushed, quarantineNote };
+
+    // Texts still waiting when «Solo local» was turned on stay here too.
+    if (localOnly()) {
+      const exposed = pending.filter((row) => !row.privateText && hasLearnerText(rowToEvent(row)));
+      if (exposed.length > 0) {
+        await db.events.bulkPut(exposed.map(asPrivateRow));
+        continue;
+      }
+    }
+    const batch = pending;
 
     const res = await fetchFn(`${API_BASE}/api/sync/push`, {
       method: 'POST',
       headers: getHeaders(),
-      body: JSON.stringify({ events: batch.map(rowToEvent) }),
+      body: JSON.stringify({
+        events: batch.map((row) => (row.privateText ? withoutLearnerText(rowToEvent(row)) : rowToEvent(row))),
+      }),
     });
 
     if (res.status === 401 || res.status === 403) {
@@ -486,7 +504,8 @@ export async function syncWithServer(
   let quarantineNote: string | null = null;
 
   try {
-    const pushOutcome = await pushEvents(db, fetchFn);
+    const localOnly = options.localOnly ?? (() => readDisplayPrefs().correctionMode === 'local_only');
+    const pushOutcome = await pushEvents(db, fetchFn, localOnly);
     pushed = pushOutcome.pushed;
     quarantineNote = pushOutcome.quarantineNote;
     await pushPendingDeletes(db, fetchFn);

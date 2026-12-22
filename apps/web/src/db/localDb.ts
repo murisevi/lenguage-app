@@ -10,6 +10,7 @@ import {
   type LearningEvent,
   type TutorExplanation,
 } from '@lenguage/core';
+import { hasLearnerText, withoutLearnerText } from '../sync/privateText.ts';
 
 export type SyncRecordStatus = 'pending' | 'synced' | 'error';
 
@@ -22,8 +23,10 @@ export interface StoredEventRow {
   seqServer?: number;
   kind: LearningEvent['kind'];
   payload: LearningEvent['payload'];
-  /** 0 = local pending push, 1 = acknowledged by server, -1 = quarantined (rejected) */
-  synced: 0 | 1 | -1;
+  /** 0 = local pending push, 1 = acknowledged by server, -1 = quarantined (rejected), 2 = never leaves this device */
+  synced: 0 | 1 | -1 | 2;
+  /** Written in «Solo local»: the learner's text is never pushed, not even after changing the mode. */
+  privateText?: boolean;
   quarantined?: boolean;
   syncError?: string;
 }
@@ -265,7 +268,7 @@ export function rowToEvent(row: StoredEventRow): LearningEvent {
   } as LearningEvent;
 }
 
-export function eventToRow(event: LearningEvent, synced: 0 | 1 | -1): StoredEventRow {
+export function eventToRow(event: LearningEvent, synced: StoredEventRow['synced']): StoredEventRow {
   return {
     eventId: event.eventId,
     userId: event.userId,
@@ -279,14 +282,31 @@ export function eventToRow(event: LearningEvent, synced: 0 | 1 | -1): StoredEven
   };
 }
 
-/** Validates and stores a single learning event so malformed payloads never poison IndexedDB. */
+/** Marks a pending row so the sync leaves the learner's text out (or skips the whole event). */
+export function asPrivateRow(row: StoredEventRow): StoredEventRow {
+  return { ...row, privateText: true, synced: withoutLearnerText(rowToEvent(row)) ? row.synced : 2 };
+}
+
+/** Corrections and rewrites of a private text are private too, whatever the current mode is. */
+async function belongsToPrivateText(event: LearningEvent, db: LocalDbLike): Promise<boolean> {
+  if (event.kind !== 'production_feedback' && event.kind !== 'production_rewrite') return false;
+  return Boolean((await db.events.get(event.payload.submissionId))?.privateText);
+}
+
+/**
+ * Validates and stores a single learning event so malformed payloads never poison IndexedDB.
+ * With `localOnly`, the sentences it carries stay on this device.
+ */
 export async function putValidatedEvent(
   event: LearningEvent,
   synced: 0 | 1 = 0,
-  db: LocalDbLike = localDb
+  db: LocalDbLike = localDb,
+  { localOnly = false }: { localOnly?: boolean } = {}
 ): Promise<StoredEventRow> {
   const valid = validateLearningEvent(event);
-  const row = eventToRow(valid, synced);
+  const plain = eventToRow(valid, synced);
+  const isPrivate = hasLearnerText(valid) && (localOnly || (await belongsToPrivateText(valid, db)));
+  const row = isPrivate ? asPrivateRow(plain) : plain;
   await db.events.put(row);
   return row;
 }
@@ -489,9 +509,8 @@ export async function filterNewEvents(
 }
 
 export async function exportFullBackup(db: LocalDbLike = localDb): Promise<string> {
-  const events = (await db.events.toArray())
-    .filter((row) => !row.quarantined && row.synced !== -1)
-    .map(rowToEvent);
+  const rows = (await db.events.toArray()).filter((row) => !row.quarantined && row.synced !== -1);
+  const events = rows.map(rowToEvent);
   const imported = (await db.importedContents.toArray()).map((r) => r.content);
   const preferences = await getStoredPreferences(db);
   return JSON.stringify(
@@ -500,6 +519,8 @@ export async function exportFullBackup(db: LocalDbLike = localDb): Promise<strin
       exportedAt: new Date().toISOString(),
       preferences,
       events,
+      // Written in «Solo local»: the device that restores the copy must not upload these texts either.
+      privateEventIds: rows.filter((row) => row.privateText).map((row) => row.eventId),
       // Audio of imported content is not included: it stays on the server and on each device.
       importedContents: imported,
     },
@@ -557,7 +578,13 @@ export async function importBackupJson(
       if (validEvents.length > 0) {
         const fresh = await filterNewEvents(validEvents, db);
         if (fresh.length > 0) {
-          await db.events.bulkPut(fresh.map((ev) => eventToRow(ev, 0)));
+          const privateIds = new Set(Array.isArray(parsed.privateEventIds) ? parsed.privateEventIds : []);
+          await db.events.bulkPut(
+            fresh.map((ev) => {
+              const row = eventToRow(ev, 0);
+              return privateIds.has(ev.eventId) ? asPrivateRow(row) : row;
+            })
+          );
           importedEvents = fresh.length;
         }
       }

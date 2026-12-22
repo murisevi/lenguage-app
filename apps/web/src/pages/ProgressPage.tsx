@@ -918,7 +918,9 @@ export function ProgressPage() {
               <div>
                 <span className="block font-semibold">Corrección de escritura y tutor</span>
                 <span className="text-[var(--muted)]">
-                  En «Solo local» nunca se envían tus frases al servidor ni a modelos externos.
+                  En «Solo local», lo que escribes desde ahora se queda en este dispositivo: ni se envía a corregir ni se
+                  sincroniza con los demás, así que solo lo conservas aquí y en tu copia. Lo ya sincronizado sigue en el
+                  servidor, y los textos que importas se sincronizan igual.
                 </span>
               </div>
               <div className="flex gap-1.5" role="group" aria-label="Modo de corrección">
