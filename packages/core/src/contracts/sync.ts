@@ -396,7 +396,18 @@ export const ContentItemSchema = z.object({
   timingSource: z.enum(['estimated', 'tapped', 'aligned', 'subtitles']).optional(),
 });
 
-export const SaveImportedContentRequestSchema = z.object({ content: ContentItemSchema });
+export const SaveImportedContentRequestSchema = z.object({
+  content: ContentItemSchema,
+  /** The learner restored this text from a backup: it comes back even if it was deleted before. */
+  restore: z.boolean().optional(),
+});
+
+/** A deleted imported text, kept so every other device removes its copy too. */
+export const DeletedContentSchema = z.object({
+  contentId: z.string().min(1).max(120),
+  deletedAt: z.string().datetime({ offset: true }),
+});
+export type DeletedContent = z.infer<typeof DeletedContentSchema>;
 
 export const ImportUrlRequestSchema = z.object({
   url: z.string().url().max(2000),

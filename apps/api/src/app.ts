@@ -266,8 +266,12 @@ export function createApp({ store, authToken, packs = DEFAULT_PACKS, ai, importe
 
   const handleListImportedContents = async (c: Context) => {
     const languageId = c.req.query('languageId') ?? 'da-DK';
-    const items = await store.listImportedContents(resolveUserId(c), languageId);
-    return c.json({ items });
+    const userId = resolveUserId(c);
+    const [items, deleted] = await Promise.all([
+      store.listImportedContents(userId, languageId),
+      store.listDeletedContents(userId),
+    ]);
+    return c.json({ items, deleted });
   };
   app.get('/api/content/imported', handleListImportedContents);
   app.get('/api/contents', handleListImportedContents);
@@ -277,8 +281,10 @@ export function createApp({ store, authToken, packs = DEFAULT_PACKS, ai, importe
     if (!parsed.success) {
       return c.json({ error: 'Invalid content item', details: parsed.error.flatten() }, 400);
     }
-    await store.saveImportedContent(resolveUserId(c), parsed.data.content);
-    return c.json({ ok: true, id: parsed.data.content.id });
+    const { revived } = await store.saveImportedContent(resolveUserId(c), parsed.data.content, {
+      restore: parsed.data.restore,
+    });
+    return c.json({ ok: true, id: parsed.data.content.id, revived });
   };
   app.post('/api/content/imported', handleSaveImportedContent);
   app.put('/api/content/imported', handleSaveImportedContent);
@@ -290,7 +296,10 @@ export function createApp({ store, authToken, packs = DEFAULT_PACKS, ai, importe
       return c.json({ error: 'Invalid content id' }, 400);
     }
     const userId = resolveUserId(c);
-    const result = await store.deleteImportedContent(userId, contentId);
+    // A deletion made offline carries its own time; older clients send none.
+    const requested = Date.parse(c.req.query('deletedAt') ?? '');
+    const deletedAt = new Date(Number.isNaN(requested) ? clock() : requested).toISOString();
+    const result = await store.deleteImportedContent(userId, contentId, deletedAt);
     if (result.deleted && result.audioMediaId) {
       await store.deleteMediaIfUnreferenced(userId, result.audioMediaId);
     }

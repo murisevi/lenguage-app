@@ -334,7 +334,7 @@ describe('syncEngine quarantine, status classification, uploads, and deletes (QA
     const mockFetch: typeof fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (init?.method === 'DELETE' && url.includes('/api/contents/')) {
-        deletedUrls.push(url);
+        deletedUrls.push(url.split('?')[0]!);
         return Response.json({ deleted: true });
       }
       if (url.includes('/api/sync/pull')) return Response.json({ events: [], latestSeq: 0, hasMore: false });

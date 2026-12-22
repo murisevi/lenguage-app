@@ -1,4 +1,5 @@
 import {
+  DeletedContentSchema,
   LearningEventSchema,
   MAX_PUSH_EVENTS,
   TranslateResponseSchema,
@@ -15,6 +16,7 @@ import {
   type WritingFeedbackRequest,
 } from '@lenguage/core';
 import {
+  applyRemoteContentDelete,
   clearPendingContentDelete,
   eventToRow,
   getLastSeqServer,
@@ -248,12 +250,13 @@ async function pushEvents(
 }
 
 async function pushImportedContents(db: LocalDbLike, fetchFn: typeof fetch): Promise<void> {
+  let audioToRestore = false;
   const rows = await db.importedContents.where('synced').equals(0).toArray();
   for (const row of rows) {
     const res = await fetchFn(`${API_BASE}/api/content/imported`, {
       method: 'POST',
       headers: getHeaders(),
-      body: JSON.stringify({ content: row.content }),
+      body: JSON.stringify({ content: row.content, ...(row.restored ? { restore: true } : {}) }),
     });
     if (res.ok) {
       // A later edit may have happened while uploading; only mark the copy that was sent.
@@ -261,7 +264,14 @@ async function pushImportedContents(db: LocalDbLike, fetchFn: typeof fetch): Pro
         .where('id')
         .equals(row.id)
         .filter((current) => current.content.updatedAt === row.content.updatedAt)
-        .modify({ synced: 1, syncStatus: 'synced', syncError: undefined });
+        .modify({ synced: 1, syncStatus: 'synced', syncError: undefined, restored: undefined });
+      const { revived } = (await res.json().catch(() => ({}))) as { revived?: boolean };
+      const mediaId = row.content.audioMediaId;
+      if (revived && mediaId && (await db.media.get(mediaId))) {
+        // The server dropped the audio together with the deleted text.
+        await db.media.update(mediaId, { synced: 0, syncStatus: 'pending' });
+        audioToRestore = true;
+      }
       continue;
     }
     if (res.status === 401 || res.status === 403) {
@@ -280,6 +290,7 @@ async function pushImportedContents(db: LocalDbLike, fetchFn: typeof fetch): Pro
     const msg = await readServerError(res, `Error del servidor al subir el texto (HTTP ${res.status}).`);
     throw new SyncHttpError(res.status, msg);
   }
+  if (audioToRestore) await pushMedia(db, fetchFn);
 }
 
 async function pushMedia(db: LocalDbLike, fetchFn: typeof fetch): Promise<void> {
@@ -318,10 +329,10 @@ async function pushPendingDeletes(db: LocalDbLike, fetchFn: typeof fetch): Promi
   const rows = await listPendingContentDeletes(db);
   for (const row of rows) {
     if (row.syncStatus === 'error') continue;
-    const res = await fetchFn(`${API_BASE}/api/contents/${encodeURIComponent(row.contentId)}`, {
-      method: 'DELETE',
-      headers: getHeaders(null),
-    });
+    const res = await fetchFn(
+      `${API_BASE}/api/contents/${encodeURIComponent(row.contentId)}?deletedAt=${encodeURIComponent(row.deletedAt)}`,
+      { method: 'DELETE', headers: getHeaders(null) }
+    );
     if (res.ok || res.status === 404) {
       await clearPendingContentDelete(row.contentId, db);
       continue;
@@ -404,7 +415,11 @@ async function pullImportedContents(
     const msg = await readServerError(res, `Error del servidor al descargar textos (HTTP ${res.status}).`);
     throw new SyncHttpError(res.status, msg);
   }
-  const { items } = (await res.json()) as { items: ContentItem[] };
+  const { items, deleted } = (await res.json()) as { items: ContentItem[]; deleted?: unknown[] };
+  for (const entry of deleted ?? []) {
+    const parsed = DeletedContentSchema.safeParse(entry);
+    if (parsed.success) await applyRemoteContentDelete(parsed.data, db);
+  }
   const pendingDeleteIds = new Set((await listPendingContentDeletes(db)).map((row) => row.contentId));
   for (const item of items) {
     if (pendingDeleteIds.has(item.id)) continue;

@@ -38,6 +38,8 @@ export interface StoredImportedContentRow {
   syncStatus?: SyncRecordStatus;
   syncError?: string;
   createdAt: string;
+  /** Restored from a backup and not uploaded yet: the upload also undoes an earlier deletion. */
+  restored?: boolean;
 }
 
 /** Audio of imported content. Uploaded once (`synced`), downloaded and kept on other devices. */
@@ -424,12 +426,33 @@ export async function queueContentDelete(
   if (mediaId) {
     await db.media.delete(mediaId);
   }
+  // Never earlier than the version being deleted, even if another device's clock runs ahead.
+  const nowIso = new Date().toISOString();
+  const seenIso = existing?.content.updatedAt ?? '';
   await db.pendingDeletes.put({
     contentId,
     audioMediaId: mediaId,
-    deletedAt: new Date().toISOString(),
+    deletedAt: seenIso > nowIso ? seenIso : nowIso,
     syncStatus: 'pending',
   });
+}
+
+/**
+ * Removes the local copy of a text deleted on another device. A copy edited after that deletion stays:
+ * the latest action of the learner wins.
+ */
+export async function applyRemoteContentDelete(
+  deleted: { contentId: string; deletedAt: string },
+  db: LocalDbLike = localDb
+): Promise<boolean> {
+  const row = await db.importedContents.get(deleted.contentId);
+  if (!row || row.restored || (row.content.updatedAt ?? '') > deleted.deletedAt) return false;
+  await db.importedContents.delete(row.id);
+  const mediaId = row.content.audioMediaId;
+  if (mediaId && !(await db.importedContents.toArray()).some((other) => other.content.audioMediaId === mediaId)) {
+    await db.media.delete(mediaId);
+  }
+  return true;
 }
 
 export async function listPendingContentDeletes(
@@ -564,7 +587,10 @@ export async function importBackupJson(
             synced: 0,
             syncStatus: 'pending',
             createdAt: item.createdAt ?? new Date().toISOString(),
+            restored: true,
           });
+          // A deletion still waiting to be sent would remove the text that was just restored.
+          await db.pendingDeletes.delete(item.id);
           importedContents += 1;
         }
       }

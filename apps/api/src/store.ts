@@ -1,11 +1,12 @@
 import { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { MAX_PULL_EVENTS, type ContentItem, type LearningEvent } from '@lenguage/core';
+import { MAX_PULL_EVENTS, type ContentItem, type DeletedContent, type LearningEvent } from '@lenguage/core';
 import {
   and,
   asc,
   createPostgresDb,
+  deletedContents,
   desc,
   eq,
   gt,
@@ -47,9 +48,26 @@ export interface SyncStore {
   ): Promise<{ accepted: number; duplicates: number; latestSeq: number }>;
   pullEvents(userId: string, languageId: string | undefined, afterSeq: number, limit?: number): Promise<PullResult>;
   listImportedContents(userId: string, languageId: string): Promise<ContentItem[]>;
-  /** Keeps the copy with the newest `updatedAt`; another user's item with the same id is never replaced. */
-  saveImportedContent(userId: string, content: ContentItem): Promise<void>;
-  deleteImportedContent(userId: string, contentId: string): Promise<{ deleted: boolean; audioMediaId?: string }>;
+  /**
+   * Keeps the copy with the newest `updatedAt`; another user's item with the same id is never replaced.
+   * A copy older than the deletion of that text is ignored, unless `restore` is set (backup restored by hand).
+   * `revived` tells that a deleted text is back, so its audio must be uploaded again.
+   */
+  saveImportedContent(
+    userId: string,
+    content: ContentItem,
+    options?: { restore?: boolean }
+  ): Promise<{ revived: boolean }>;
+  /**
+   * Deletes the text and remembers it, so other devices delete their copy on the next sync. A text edited
+   * after `deletedAt` stays: the latest action of the learner wins.
+   */
+  deleteImportedContent(
+    userId: string,
+    contentId: string,
+    deletedAt: string
+  ): Promise<{ deleted: boolean; audioMediaId?: string }>;
+  listDeletedContents(userId: string): Promise<DeletedContent[]>;
   saveMedia(userId: string, id: string, media: StoredMedia): Promise<void>;
   getMedia(userId: string, id: string): Promise<StoredMedia | undefined>;
   /** Deletes a stored media file for `userId` only if no remaining imported content of that user references it. */
@@ -112,6 +130,13 @@ export class SqliteSyncStore implements SyncStore {
         title TEXT NOT NULL,
         content_json TEXT NOT NULL,
         created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS deleted_contents (
+        user_id TEXT NOT NULL,
+        content_id TEXT NOT NULL,
+        deleted_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, content_id)
       );
 
       CREATE TABLE IF NOT EXISTS media_files (
@@ -231,47 +256,75 @@ export class SqliteSyncStore implements SyncStore {
     return rows.map((r) => JSON.parse(r.content_json) as ContentItem);
   }
 
-  async saveImportedContent(userId: string, content: ContentItem): Promise<void> {
-    this.db
-      .prepare(
-        `INSERT INTO imported_contents (id, user_id, language_id, title, content_json, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET title = excluded.title, content_json = excluded.content_json
-         WHERE imported_contents.user_id = excluded.user_id
-           AND COALESCE(json_extract(excluded.content_json, '$.updatedAt'), '')
-               >= COALESCE(json_extract(imported_contents.content_json, '$.updatedAt'), '')`
-      )
-      .run(
-        content.id,
-        userId,
-        content.languageId,
-        content.title,
-        JSON.stringify(content),
-        content.createdAt ?? new Date().toISOString()
-      );
+  async saveImportedContent(userId: string, content: ContentItem, options: { restore?: boolean } = {}) {
+    const tx = this.db.transaction(() => {
+      const tombstone = this.db
+        .prepare('SELECT deleted_at FROM deleted_contents WHERE user_id = ? AND content_id = ?')
+        .get(userId, content.id) as { deleted_at: string } | null;
+      if (tombstone) {
+        if (!options.restore && (content.updatedAt ?? '') <= tombstone.deleted_at) return { revived: false };
+        this.db.prepare('DELETE FROM deleted_contents WHERE user_id = ? AND content_id = ?').run(userId, content.id);
+      }
+      this.db
+        .prepare(
+          `INSERT INTO imported_contents (id, user_id, language_id, title, content_json, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET title = excluded.title, content_json = excluded.content_json
+           WHERE imported_contents.user_id = excluded.user_id
+             AND COALESCE(json_extract(excluded.content_json, '$.updatedAt'), '')
+                 >= COALESCE(json_extract(imported_contents.content_json, '$.updatedAt'), '')`
+        )
+        .run(
+          content.id,
+          userId,
+          content.languageId,
+          content.title,
+          JSON.stringify(content),
+          content.createdAt ?? new Date().toISOString()
+        );
+      return { revived: Boolean(tombstone) };
+    });
+    return tx();
   }
 
-  async deleteImportedContent(userId: string, contentId: string): Promise<{ deleted: boolean; audioMediaId?: string }> {
+  async deleteImportedContent(
+    userId: string,
+    contentId: string,
+    deletedAt: string
+  ): Promise<{ deleted: boolean; audioMediaId?: string }> {
     const tx = this.db.transaction(() => {
       const existing = this.db
         .prepare('SELECT content_json FROM imported_contents WHERE id = ? AND user_id = ?')
         .get(contentId, userId) as { content_json: string } | null;
-      if (!existing) return { deleted: false };
       let audioMediaId: string | undefined;
+      let updatedAt: unknown;
       try {
-        const parsed = JSON.parse(existing.content_json) as { audioMediaId?: unknown };
+        const parsed = JSON.parse(existing?.content_json ?? '{}') as { audioMediaId?: unknown; updatedAt?: unknown };
+        updatedAt = parsed.updatedAt;
         if (typeof parsed.audioMediaId === 'string' && parsed.audioMediaId.length > 0) {
           audioMediaId = parsed.audioMediaId;
         }
       } catch {
         // Ignore malformed JSON while still deleting the row.
       }
-      const res = this.db
-        .prepare('DELETE FROM imported_contents WHERE id = ? AND user_id = ?')
-        .run(contentId, userId);
-      return res.changes > 0 ? { deleted: true, audioMediaId } : { deleted: false };
+      if (typeof updatedAt === 'string' && updatedAt > deletedAt) return { deleted: false };
+      this.db
+        .prepare(
+          `INSERT INTO deleted_contents (user_id, content_id, deleted_at) VALUES (?, ?, ?)
+           ON CONFLICT(user_id, content_id) DO UPDATE SET deleted_at = MAX(deleted_at, excluded.deleted_at)`
+        )
+        .run(userId, contentId, deletedAt);
+      if (!existing) return { deleted: false };
+      this.db.prepare('DELETE FROM imported_contents WHERE id = ? AND user_id = ?').run(contentId, userId);
+      return { deleted: true, audioMediaId };
     });
     return tx();
+  }
+
+  async listDeletedContents(userId: string): Promise<DeletedContent[]> {
+    return this.db
+      .prepare('SELECT content_id AS contentId, deleted_at AS deletedAt FROM deleted_contents WHERE user_id = ?')
+      .all(userId) as DeletedContent[];
   }
 
   async saveMedia(userId: string, id: string, media: StoredMedia): Promise<void> {
@@ -471,37 +524,69 @@ export class PostgresSyncStore implements SyncStore {
     return rows.map((r) => r.contentJson as ContentItem);
   }
 
-  async saveImportedContent(userId: string, content: ContentItem): Promise<void> {
-    await this.db
-      .insert(importedContents)
-      .values({
-        id: content.id,
-        userId,
-        languageId: content.languageId,
-        title: content.title,
-        contentJson: content,
-        createdAt: content.createdAt ? new Date(content.createdAt) : new Date(),
-      })
-      .onConflictDoUpdate({
-        target: importedContents.id,
-        set: { title: content.title, contentJson: content },
-        setWhere: sql`${importedContents.userId} = ${userId}
-          and coalesce(${content.updatedAt ?? ''}, '') >= coalesce(${importedContents.contentJson}->>'updatedAt', '')`,
-      });
+  async saveImportedContent(userId: string, content: ContentItem, options: { restore?: boolean } = {}) {
+    return this.db.transaction(async (tx) => {
+      const isTombstone = and(eq(deletedContents.userId, userId), eq(deletedContents.contentId, content.id));
+      const [tombstone] = await tx.select().from(deletedContents).where(isTombstone);
+      if (tombstone) {
+        if (!options.restore && (content.updatedAt ?? '') <= tombstone.deletedAt) return { revived: false };
+        await tx.delete(deletedContents).where(isTombstone);
+      }
+      await tx
+        .insert(importedContents)
+        .values({
+          id: content.id,
+          userId,
+          languageId: content.languageId,
+          title: content.title,
+          contentJson: content,
+          createdAt: content.createdAt ? new Date(content.createdAt) : new Date(),
+        })
+        .onConflictDoUpdate({
+          target: importedContents.id,
+          set: { title: content.title, contentJson: content },
+          setWhere: sql`${importedContents.userId} = ${userId}
+            and coalesce(${content.updatedAt ?? ''}, '') >= coalesce(${importedContents.contentJson}->>'updatedAt', '')`,
+        });
+      return { revived: Boolean(tombstone) };
+    });
   }
 
-  async deleteImportedContent(userId: string, contentId: string): Promise<{ deleted: boolean; audioMediaId?: string }> {
-    const [removed] = await this.db
-      .delete(importedContents)
-      .where(and(eq(importedContents.id, contentId), eq(importedContents.userId, userId)))
-      .returning({ contentJson: importedContents.contentJson });
-    if (!removed) return { deleted: false };
-    const parsed = removed.contentJson as { audioMediaId?: unknown } | null;
-    const audioMediaId =
-      parsed && typeof parsed.audioMediaId === 'string' && parsed.audioMediaId.length > 0
-        ? parsed.audioMediaId
-        : undefined;
-    return { deleted: true, audioMediaId };
+  async deleteImportedContent(
+    userId: string,
+    contentId: string,
+    deletedAt: string
+  ): Promise<{ deleted: boolean; audioMediaId?: string }> {
+    return this.db.transaction(async (tx) => {
+      const isTarget = and(eq(importedContents.id, contentId), eq(importedContents.userId, userId));
+      const [existing] = await tx
+        .select({ contentJson: importedContents.contentJson })
+        .from(importedContents)
+        .where(isTarget)
+        .for('update');
+      const parsed = existing?.contentJson as { audioMediaId?: unknown; updatedAt?: unknown } | undefined;
+      if (typeof parsed?.updatedAt === 'string' && parsed.updatedAt > deletedAt) return { deleted: false };
+      await tx.delete(importedContents).where(isTarget);
+      await tx
+        .insert(deletedContents)
+        .values({ userId, contentId, deletedAt })
+        .onConflictDoUpdate({
+          target: [deletedContents.userId, deletedContents.contentId],
+          set: { deletedAt },
+          setWhere: sql`${deletedContents.deletedAt} < ${deletedAt}`,
+        });
+      if (!existing) return { deleted: false };
+      const audioMediaId =
+        typeof parsed?.audioMediaId === 'string' && parsed.audioMediaId.length > 0 ? parsed.audioMediaId : undefined;
+      return { deleted: true, audioMediaId };
+    });
+  }
+
+  async listDeletedContents(userId: string): Promise<DeletedContent[]> {
+    return this.db
+      .select({ contentId: deletedContents.contentId, deletedAt: deletedContents.deletedAt })
+      .from(deletedContents)
+      .where(eq(deletedContents.userId, userId));
   }
 
   async saveMedia(userId: string, id: string, media: StoredMedia): Promise<void> {

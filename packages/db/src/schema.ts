@@ -60,6 +60,18 @@ export const importedContents = pgTable(
   ]
 );
 
+/** Imported contents the learner deleted, so other devices remove their copy instead of bringing it back. */
+export const deletedContents = pgTable(
+  'deleted_contents',
+  {
+    userId: text('user_id').notNull(),
+    contentId: text('content_id').notNull(),
+    /** ISO time as text: compared with the `updatedAt` text inside `content_json`. */
+    deletedAt: text('deleted_at').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.contentId] })]
+);
+
 export const userPreferences = pgTable(
   'user_preferences',
   {
